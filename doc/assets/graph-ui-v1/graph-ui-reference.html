@@ -9,6 +9,11 @@
 /* v1.2: independently traceable edges and explicit interaction state. */
 .graph-edge{opacity:.78;stroke-linecap:round;stroke-linejoin:round;transition:opacity .12s}
 .edge-underlay{fill:none;stroke:#f7f9fc;stroke-linecap:round;pointer-events:none;opacity:.95}
+.trace-tip{fill:#f9fbff;stroke:#446b99;stroke-width:1.5;pointer-events:none}
+.dense-traces .edge-pair.active:not(.inspected) .graph-edge{opacity:.38;filter:none;stroke-width:1.25!important}
+.dense-traces .edge-pair:not(.inspected) .edge-underlay{display:none}
+.edge-pair.inspected .graph-edge{opacity:1}
+#deselect{color:#245bc0;background:#edf3ff;border-color:#b3c9ed;margin-right:auto}
 .edge-pair.active .graph-edge{opacity:1;filter:drop-shadow(0 1px 2px #35485a24)}
 .edge-pair.edge-muted{opacity:.10}
 .edge-pair.active .edge-underlay{stroke:white;stroke-width:7}
@@ -40,7 +45,13 @@
 .canvas-top{padding:6px 16px;background:white;border-bottom:1px solid var(--line)}.canvas-top small{margin-right:6px}
 .component rect{fill:#ffffffc9;stroke:#bac6d4;stroke-dasharray:4 3}.component{cursor:zoom-in}.component text{fill:#344d65;font-size:12px;font-weight:600}
 .region>rect{cursor:zoom-in}.region-title,.group-entry{cursor:pointer}.region-title text{font-size:16px;fill:#2b4257;font-weight:700}.region-title .region-count{font-size:12px;fill:#526779;font-weight:400}
-.group-entry rect{fill:#ffffffdf;stroke:#b8c8d3}.group-entry text{fill:#425d72;font-size:11px}.group-bridge{stroke:#5f7893;stroke-width:1.1;opacity:.57;pointer-events:none}
+.group-entry rect{fill:#ffffffdf;stroke:#b8c8d3}.group-entry text{fill:#425d72;font-size:11px}
+.group-bridge{color:#526e89;fill:none;pointer-events:none}
+.group-bridge path{vector-effect:non-scaling-stroke;stroke-linecap:round}
+.bridge-halo{stroke:#f8fafc;stroke-width:3.6}.bridge-ink{stroke:currentColor;stroke-width:1.45}
+.bridge-hit{stroke:transparent;stroke-width:7;pointer-events:stroke}
+.group-bridge circle{fill:currentColor}.group-bridge:hover{color:#195bbe}
+.group-bridge:hover .bridge-ink{stroke-width:2.6}.region.bridge-end>rect{stroke:#286cba;stroke-width:2.5}
 #scene-choice{background:white;border:1px solid #b9cce1;border-radius:5px;padding:2px 5px;font-size:12px;color:#244767}
 #group-search{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:7px}.demo{gap:8px}.demo label{flex:none}
 @media(max-width:700px){.map-hint{display:none}.map-tools{padding:4px 8px}.canvas-top{padding:6px 8px}.demo{padding:0 8px}}
@@ -122,9 +133,19 @@ const snap=()=>({...state,camera:{...camera},scroll:$('scroll').scrollTop});
 function navigate(update){history[hi]=snap();state={...state,...update,pair:null};history=history.slice(0,hi+1);history.push(snap());hi++;render();}
 function travel(i){if(i<0||i>=history.length)return;history[hi]=snap();hi=i;state={...history[i]};render();if(state.mode==='overview' && state.camera){camera={...state.camera};renderGraph(true);renderSide();}requestAnimationFrame(()=>$('scroll').scrollTop=state.scroll||0);}
 function pivot(id){if(!index.has(id))return;hideSearch();navigate({mode:'neighbors',focus:id,explore:null,selected:id,q:'',kind:'all',domain:'all',direction:'all'});}
-function explore(id){if(!index.has(id))return;hideSearch();navigate({mode:'overview',focus:null,explore:id,selected:id,q:'',kind:'all',domain:'all',direction:'all'});if(!scene.nmap.has(id))locateEntity(id);}
+function explore(id){
+ if(!index.has(id))return;
+ hideSearch();
+ navigate({mode:'overview',focus:null,explore:id,selected:id,q:'',kind:'all',domain:'all',direction:'all'});
+ locateEntity(id);
+}
+function clearSelection(){
+ state.selected=null;state.pair=null;hoveredPair=null;
+ $('side').classList.remove('open');
+ renderGraph(true);renderSide();renderTop();
+}
 function global(){navigate({mode:'overview',focus:null,explore:null,selected:null,q:'',kind:'all',domain:'all',direction:'all',edgeMode:'key'});}
-function select(id){if(!index.has(id))return;state.selected=id;state.pair=null;if(state.mode==='overview')renderGraph(true);renderSide();renderTop();highlight();if(innerWidth<900)$('side').classList.add('open');}
+function select(id){if(!index.has(id))return;if(state.mode==='overview'&&!world.positions.has(id)){spotlight(id);return;}state.selected=id;state.pair=null;if(state.mode==='overview')renderGraph(true);renderSide();renderTop();highlight();if(innerWidth<900)$('side').classList.add('open');}
 function spotlight(id){
  if(!index.has(id))return;
  state.q=''; hideSearch();
@@ -143,7 +164,7 @@ function groupHelp(){
  const field=state.group==='type'?'实体类型 type':'业务域 domain';
  modal('区块如何划分',`<p>当前按 <strong>${field}</strong> 汇总实体，每个实体只计入一个组。比如某服务属于仓储域，它调用交易域的服务时，连线会跨越两个区块。切换分组只改变呈现方式。</p><p>彩色底板的面积与组内实体数成正比。组间有实际关系就归入同一连通分量；互不连通的分量各自占一块空间。放大后逐步显示组名、代表实体及关系。点击组名查看成员，点击底板定位该组。</p><p>节点颜色表示实体类型，圆面积随全图直连数对数变化。箭头表示方向，虚线表示无向语义关系，线宽表示演示来源数。远景中连接底板的细线表示跨组关系汇总。</p>`);
 }
-function renderTop(){const target=state.mode==='neighbors'?state.focus:state.selected;$('mode-overview').classList.toggle('active',state.mode==='overview');$('mode-overview').textContent=state.explore?'局部关系总览':'多中心总览';$('mode-neighbors').classList.toggle('active',state.mode==='neighbors');$('mode-neighbors').disabled=!target;$('mode-neighbors').innerHTML=target?'全部直连 <span class="pill">'+degree(target)+'</span>':'全部直连 · 先选节点';$('search').value=state.q;$('search').placeholder=state.mode==='neighbors'?'筛选 '+index.get(state.focus).name+' 的全部邻居…':'搜索全图任意实体…';$('kind').value=state.kind;$('domain').value=state.domain;$('grouping').value=state.group;$('grouping').disabled=state.mode==='neighbors';$('back').disabled=hi===0;$('forward').disabled=hi===history.length-1;$('breadcrumbs').innerHTML=history.map((h,i)=>`${i?' › ':''}<button data-history="${i}" class="${hi===i?'active':''}">${h.mode==='neighbors'?'直连：'+esc(index.get(h.focus).name):h.explore?'局部：'+esc(index.get(h.explore).name):'多中心全景'}</button>`).join('');$('breadcrumbs').querySelectorAll('button').forEach(b=>b.onclick=()=>travel(Number(b.dataset.history)));$('dataset-note').textContent=`完整虚构图：${N.length} 实体 · ${E.length} 条关系`;}
+function renderTop(){const target=state.mode==='neighbors'?state.focus:state.selected;$('mode-overview').classList.toggle('active',state.mode==='overview');$('mode-overview').textContent='多中心总览';$('mode-neighbors').classList.toggle('active',state.mode==='neighbors');$('mode-neighbors').disabled=!target;$('mode-neighbors').innerHTML=target?'全部直连 <span class="pill">'+degree(target)+'</span>':'全部直连 · 先选节点';$('search').value=state.q;$('search').placeholder=state.mode==='neighbors'?'筛选 '+index.get(state.focus).name+' 的全部邻居…':'搜索全图任意实体…';$('kind').value=state.kind;$('domain').value=state.domain;$('grouping').value=state.group;$('grouping').disabled=state.mode==='neighbors';$('back').disabled=hi===0;$('forward').disabled=hi===history.length-1;$('breadcrumbs').innerHTML=history.map((h,i)=>`${i?' › ':''}<button data-history="${i}" class="${hi===i?'active':''}">${h.mode==='neighbors'?'直连：'+esc(index.get(h.focus).name):h.explore?'全景：'+esc(index.get(h.explore).name):'多中心全景'}</button>`).join('');$('breadcrumbs').querySelectorAll('button').forEach(b=>b.onclick=()=>travel(Number(b.dataset.history)));$('dataset-note').textContent=`完整虚构图：${N.length} 实体 · ${E.length} 条关系`;}
 function render(){renderTop();$('overview').classList.toggle('hidden',state.mode!=='overview');$('overview-head').classList.toggle('hidden',state.mode!=='overview');$('neighbors').classList.toggle('hidden',state.mode!=='neighbors');if(state.mode==='overview')renderGraph();else renderNeighbors();renderSide();}
 function renderSide(){const n=index.get(state.selected);const close='<button class="close-side" onclick="document.getElementById(\'side\').classList.remove(\'open\')">关闭</button>';if(!n){const hubs=[...N].sort((a,b)=>degree(b.id)-degree(a.id)).slice(0,4);$('side').innerHTML=close+`<div class="eyebrow">MULTI-HUB GRAPH</div><h2>多中心关系网络</h2><p class="desc">${forest?'每个分量包含一棵独立的业务树。点击分量或业务域可定位，放大后可查看实体。':'按业务域查看规模和跨域关系。点击节点可以查看关系证据与全部直连。'}</p><div class="stats"><div class="stat"><b>${N.length}</b><span>不同实体</span></div><div class="stat"><b>${E.length}</b><span>语义关系记录</span></div></div><div class="notice">节点旁的 <strong>+N</strong> 表示当前比例下尚未展开的直连邻居数。点击可查看该节点的全部直连。</div><h3>高连接度节点 · 点击查看</h3>${hubs.map(h=>`<button class="hub-row" data-select="${h.id}"><span>${esc(h.name)}<small>${DOMAINS[h.domain].label}</small></span><strong>${degree(h.id)}</strong></button>`).join('')}<hr><h3>视觉编码</h3><p class="desc">节点面积随 log(1+全图直连数) 变化；线宽随演示来源文档数变化。更大、更粗不等于更可信。</p><button class="full" id="side-group-help">查看分组依据</button>`;bindActions($('side'));$('side-group-help').onclick=groupHelp;return;}
  const near=neighbors(n.id),counts={in:0,out:0,both:0,assoc:0};near.forEach(x=>counts[x.dir]++);const visible=scene?.visible||new Set();const shown=near.filter(x=>visible.has(x.node.id)).length;const rels=state.pair?E.filter(e=>pairKey(e.a,e.b)===state.pair):state.mode==='neighbors'&&state.focus!==n.id?near.find(x=>x.node.id===state.focus)?.edges||[]:[];
@@ -157,8 +178,8 @@ let hoveredPair=null;
 function highlight(){
  const pair=state.pair||hoveredPair;
  const endpoints=pair?pair.split('|'):[];
- $('overview').querySelectorAll('[data-node]').forEach(g=>{const active=pair?endpoints.includes(g.dataset.node):state.selected===g.dataset.node;g.classList.toggle('selected',state.selected===g.dataset.node);g.classList.toggle('edge-endpoint',pair&&active);g.classList.toggle('node-muted',!!pair&&!active);});
- $('overview').querySelectorAll('[data-pair]').forEach(g=>{const p=scene?.links.find(x=>x.key===g.dataset.pair);const active=pair?g.dataset.pair===pair:!!state.selected&&(p?.a===state.selected||p?.b===state.selected);g.classList.toggle('active',active);g.classList.toggle('edge-muted',!!pair?g.dataset.pair!==pair:!!state.selected&&!active);});
+ $('overview').querySelectorAll('[data-node]').forEach(g=>{const active=pair?endpoints.includes(g.dataset.node):state.selected===g.dataset.node;g.classList.toggle('selected',state.selected===g.dataset.node);g.classList.toggle('edge-endpoint',!!pair&&active);g.classList.toggle('node-muted',!!pair&&!active);});
+ $('overview').querySelectorAll('[data-pair]').forEach(g=>{const p=scene?.pairs.get(g.dataset.pair);const active=pair?g.dataset.pair===pair:!!state.selected&&(p?.a===state.selected||p?.b===state.selected);g.classList.toggle('active',active);g.classList.toggle('inspected',g.dataset.pair===pair);g.classList.toggle('edge-muted',!!pair?g.dataset.pair!==pair:!!state.selected&&!active);});
  $('overview').querySelectorAll('[data-label-pair]').forEach(g=>g.classList.toggle('label-muted',!!pair&&g.dataset.labelPair!==pair));
  $('scroll').querySelectorAll('[data-card]').forEach(g=>g.classList.toggle('selected',g.dataset.card===state.selected));
 }
@@ -211,7 +232,7 @@ function assignSites(group){
  return sites;
 }
 function buildWorld() {
- const eligible=(state.explore?[index.get(state.explore),...neighbors(state.explore).map(x=>x.node)]:N).filter(match);
+ const eligible=N.filter(match);
  const field=state.group==='type'?'type':'domain', defs=field==='type'?TYPES:DOMAINS;
  const members=new Map();
  for(const n of eligible){
@@ -256,7 +277,17 @@ function buildWorld() {
  if(framed)for(const c of components){c.w+=48;c.h+=100;}
  const bounds=pack(components,76,1.65);
  for(const c of components)for(const g of c.children){g.x+=c.x+(framed?24:0);g.y+=c.y+(framed?76:0);}
- return {eligible,field,groups,groupByKey,components,links:[...links.values()],...bounds};
+ // Route once in world coordinates so panning or changing detail never swaps ports.
+ const usedPorts=new Map(groups.map(g=>[g.key,[]]));
+ for(const link of links.values()){
+  const a=groupByKey.get(link.a),b=groupByKey.get(link.b);
+  link.curves=routeGroupBridge(a,b,components[a.component-1],usedPorts,framed);
+ }
+ const positions=new Map();
+ for(const g of groups)for(const site of g.sites){
+  positions.set(site.n.id,{x:g.x+site.x,y:g.y+site.y,reveal:site.reveal,component:g.component,id:site.n.id});
+ }
+ return {eligible,field,groups,groupByKey,components,positions,routes:new Map(),links:[...links.values()],...bounds};
 }
 
 const unit=.86;
@@ -280,7 +311,7 @@ function layout(){
   const g={...source,...rectOnScreen(source),chosen:[]};
   g.inView=touches(g.x,g.y,g.w,g.h);
   for(const site of source.sites){
-   if(camera.scale<site.reveal)continue;
+   if(camera.scale<site.reveal && site.n.id!==state.selected)continue;
    const n=site.n;
    g.chosen.push(n);expandedIds.add(n.id);
    const x=g.x+site.x*camera.scale,y=g.y+site.y*camera.scale;
@@ -299,49 +330,178 @@ function layout(){
   if(!pairs.has(k)){const [a,b]=[e.a,e.b].sort();pairs.set(k,{key:k,a,b,edges:[]});}
   pairs.get(k).edges.push(e);
  }
- return {eligible:world.eligible,field:world.field,groups,nodes,expanded,width,height,visible:expandedIds,
-  links:[...pairs.values()],nmap:new Map(nodes.map(n=>[n.id,n]))};
+ // Trace incident pairs from the full adjacency index, including aggregated and off-screen endpoints.
+ const direct=new Set();
+ if(state.selected)for(const neighbor of neighbors(state.selected)){
+  const id=neighbor.node.id;
+  if(!world.positions.has(id))continue;
+  const key=pairKey(state.selected,id),[a,b]=key.split('|');
+  direct.add(key);pairs.set(key,{key,a,b,edges:neighbor.edges});
+ }
+ return {eligible:world.eligible,field:world.field,groups,nodes,expanded,width,height,visible:expandedIds,direct,
+  links:[...pairs.values()],pairs,nmap:new Map(nodes.map(n=>[n.id,n]))};
 }
 
 function curvePoint(g,t){const u=1-t;return{x:u*u*u*g.s.x+3*u*u*t*g.c1.x+3*u*t*t*g.c2.x+t*t*t*g.e.x,y:u*u*u*g.s.y+3*u*u*t*g.c1.y+3*u*t*t*g.c2.y+t*t*t*g.e.y};}
-function routeCurve(a,b,obstacles,used,seed){
- const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1;
- const angles=[0,-55,-115,180,55,115];
- let best=null;
- for(const aa of angles)for(const bb of angles)for(const reach of [Math.min(95,len*.25),Math.min(175,len*.47)]){
-  const u={x:Math.cos(aa*Math.PI/180),y:Math.sin(aa*Math.PI/180)},v={x:Math.cos(bb*Math.PI/180),y:Math.sin(bb*Math.PI/180)};
-  const s={x:a.x+u.x*(a.r+7),y:a.y+u.y*(a.r+7)},e={x:b.x+v.x*(b.r+9),y:b.y+v.y*(b.r+9)};
-  const c1={x:s.x+u.x*reach,y:s.y+u.y*reach},c2={x:e.x+v.x*reach,y:e.y+v.y*reach};
-  const g={s,c1,c2,e};let cost=0,last=s,samples=[];
-  for(let i=1;i<=18;i++){
-   const t=i/18,p=curvePoint(g,t);samples.push(p);cost+=Math.hypot(p.x-last.x,p.y-last.y)*.08;last=p;
-   for(const n of obstacles){const endpoint=n.id===a.id||n.id===b.id;const k=endpoint?{l:n.x-70,r:n.x+70,t:n.y+n.r+5,b:n.y+n.r+45}:n.box;if(p.x>k.l-5&&p.x<k.r+5&&p.y>k.t-5&&p.y<k.b+5)cost+=600;}
-   if(Math.abs(dx)<100&&Math.abs(dy)>250){const left=a.x<scene.width/2;if(left&&p.x>a.x+15||!left&&p.x<a.x-15)cost+=300;}
-   for(const old of used)for(let k=1;k<old.samples.length-1;k+=4){const q=old.samples[k],d=Math.hypot(p.x-q.x,p.y-q.y);if(d<14)cost+=(14-d)*.38;}
-   if(p.x<20||p.y<20||p.x>scene.width-20||p.y>scene.height-8)cost+=1200;
+function bridgePorts(group, other, offset, occupied){
+ const dx=other.x+other.w/2-group.x-group.w/2,dy=other.y+other.h/2-group.y-group.h/2;
+ return [[1,0],[-1,0],[0,1],[0,-1]].map(([nx,ny])=>{
+  const tangent=nx?dy:dx,ideal=.5+.18*tangent/Math.hypot(dx,dy)+offset;
+  const available=[.22,.36,.50,.64,.78];
+  const cost=t=>Math.abs(t-ideal)+occupied.filter(p=>p.nx===nx && p.ny===ny && p.t===t).length;
+  const t=available.reduce((best,v)=>cost(v)<cost(best)?v:best);
+  return {x:group.x+group.w*(nx?(nx+1)/2:t),y:group.y+group.h*(ny?(ny+1)/2:t),nx,ny,t};
+ });
+}
+// For a long link with intervening plates, find the shortest clear path past
+// padded rectangle corners, then round its bends inside the reserved clearance.
+function bridgeDetour(starts,ends,groups){
+ const pad=9,stub=18;
+ const boxes=groups.map(g=>({l:g.x-pad,r:g.x+g.w+pad,t:g.y-pad,b:g.y+g.h+pad}));
+ const outside=p=>({x:p.x+p.nx*stub,y:p.y+p.ny*stub});
+ const points=[...starts.map(outside),...ends.map(outside)];
+ for(const b of boxes)for(const x of [b.l,b.r])for(const y of [b.t,b.b])points.push({x,y});
+ function crosses(a,b,box){
+  let lo=0,hi=1;
+  for(const [axis,min,max] of [['x',box.l+.01,box.r-.01],['y',box.t+.01,box.b-.01]]){
+   const d=b[axis]-a[axis];
+   if(!d){if(a[axis]<=min||a[axis]>=max)return false;continue;}
+   const u=(min-a[axis])/d,v=(max-a[axis])/d;
+   lo=Math.max(lo,Math.min(u,v));hi=Math.min(hi,Math.max(u,v));
   }
-  if(!best||cost<best.cost)best={...g,cost,samples};
+  return hi>lo;
  }
- const f=p=>p.x.toFixed(1)+','+p.y.toFixed(1);
- return{...best,path:`M${f(best.s)} C${f(best.c1)} ${f(best.c2)} ${f(best.e)}`,mid:curvePoint(best,.5),routed:best.cost<600};
+ const cost=points.map((_,i)=>i<starts.length?0:Infinity),prev=points.map(()=>-1),used=new Set();
+ let end;
+ while(used.size<points.length){
+  let next=-1;
+  for(let i=0;i<points.length;i++)if(!used.has(i)&&Number.isFinite(cost[i])&&(next<0||cost[i]<cost[next]))next=i;
+  if(next<0)return null;
+  if(next>=starts.length && next<starts.length+ends.length){end=next;break;}
+  used.add(next);
+  const p=points[next];
+  for(let i=starts.length;i<points.length;i++){
+   const q=points[i],length=Math.hypot(q.x-p.x,q.y-p.y),total=cost[next]+length;
+   if(used.has(i)||total>=cost[i]||boxes.some(box=>crosses(p,q,box)))continue;
+   cost[i]=total;prev[i]=next;
+  }
+ }
+ const route=[];
+ let first=end;
+ for(;prev[first]>=0;first=prev[first])route.unshift(points[first]);
+ route.unshift(starts[first],points[first]);route.push(ends[end-starts.length]);
+ const curves=[];
+ let from=route[0];
+ const straight=to=>{curves.push({s:from,c1:from,c2:to,e:to});from=to;};
+ for(let i=1;i<route.length-1;i++){
+  const p=route[i],a=route[i-1],b=route[i+1];
+  const lenA=Math.hypot(a.x-p.x,a.y-p.y),lenB=Math.hypot(b.x-p.x,b.y-p.y);
+  if(!lenA||!lenB)continue;
+  const r=Math.min(pad*.85,lenA/2,lenB/2);
+  const before={x:p.x+(a.x-p.x)*r/lenA,y:p.y+(a.y-p.y)*r/lenA};
+  const after={x:p.x+(b.x-p.x)*r/lenB,y:p.y+(b.y-p.y)*r/lenB};
+  straight(before);curves.push({s:before,c1:p,c2:p,e:after});from=after;
+ }
+ straight(route.at(-1));return curves;
+}
+function routeGroupBridge(a,b,component,usedPorts,framed){
+ const starts=bridgePorts(a,b,-.12,usedPorts.get(a.key));
+ const ends=bridgePorts(b,a,.12,usedPorts.get(b.key));
+ let best=null,bestCost=Infinity;
+ for(const s of starts)for(const e of ends){
+  const length=Math.hypot(e.x-s.x,e.y-s.y);
+  for(const reach of [20,Math.max(28,length*.36),Math.max(45,length*.70)]){
+   const c1={x:s.x+s.nx*reach,y:s.y+s.ny*reach},c2={x:e.x+e.nx*reach,y:e.y+e.ny*reach};
+   const curve={s,c1,c2,e};
+   let cost=0,prev=s;
+   for(let i=1;i<=64;i++){
+    const p=curvePoint(curve,i/64);
+    cost+=Math.hypot(p.x-prev.x,p.y-prev.y);prev=p;
+    if(i===64)break;
+    for(const g of component.children){
+     const pad=g===a||g===b?0:4;
+     if(p.x>g.x-pad && p.x<g.x+g.w+pad && p.y>g.y-pad && p.y<g.y+g.h+pad)cost+=2500;
+    }
+    if(framed && (p.x<component.x || p.x>component.x+component.w || p.y<component.y+60 || p.y>component.y+component.h))cost+=2500;
+   }
+   // Collinear controls produce a straight segment even with an SVG C command.
+   const deviation=p=>Math.abs((p.x-s.x)*(e.y-s.y)-(p.y-s.y)*(e.x-s.x))/length;
+   if(Math.max(deviation(c1),deviation(c2))<8)cost+=1000;
+   if(cost<bestCost){bestCost=cost;best=curve;}
+  }
+ }
+ const detour=bestCost>=2500 ? bridgeDetour(starts,ends,component.children) : null;
+ const curves=detour || [best];
+ usedPorts.get(a.key).push(curves[0].s);usedPorts.get(b.key).push(curves.at(-1).e);
+ return curves;
+}
+// Choose a bend against fixed layout obstacles once per entity pair. Camera changes
+// project the same control points; only the attachment to a fixed-size glyph is trimmed.
+function entityRoute(pair){
+ if(world.routes.has(pair.key))return world.routes.get(pair.key);
+ const a=world.positions.get(pair.a),b=world.positions.get(pair.b);
+ const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1;
+ const scale=Math.max(.65,a.reveal,b.reveal),nx=-dy/len,ny=dx/len;
+ const bend=Math.min(len*.34,150/scale),margin=bend*2+90/scale;
+ const obstacles=[];
+ for(const group of world.components[a.component-1].children){
+  if(group.x>Math.max(a.x,b.x)+margin || group.x+group.w<Math.min(a.x,b.x)-margin ||
+     group.y>Math.max(a.y,b.y)+margin || group.y+group.h<Math.min(a.y,b.y)-margin)continue;
+  obstacles.push({l:group.x,r:group.x+Math.min(group.w,170/scale),t:group.y,b:group.y+46/scale});
+  for(const site of group.sites){
+   if(site.reveal>scale)continue;
+   const x=group.x+site.x,y=group.y+site.y,endpoint=site.n.id===a.id||site.n.id===b.id;
+   obstacles.push({l:x-72/scale,r:x+72/scale,t:y+(endpoint?radius(site.n.id)+4:-site.top)/scale,b:y+site.bottom/scale});
+  }
+ }
+ let best,bestCost=Infinity;
+ const sign=hash(pair.key)%2?1:-1;
+ for(const [k1,k2] of [[.6,.6],[-.6,-.6],[1.35,1.35],[-1.35,-1.35],[1,-1],[-1,1],[2,1],[-2,-1]]){
+  const c1={x:a.x+dx*.31+nx*bend*k1*sign,y:a.y+dy*.31+ny*bend*k1*sign};
+  const c2={x:b.x-dx*.31+nx*bend*k2*sign,y:b.y-dy*.31+ny*bend*k2*sign};
+  const curve={s:a,c1,c2,e:b};
+  let cost=Math.abs(k1)+Math.abs(k2);
+  for(let i=1;i<24;i++){
+   const p=curvePoint(curve,i/24);
+   for(const box of obstacles)if(p.x>box.l&&p.x<box.r&&p.y>box.t&&p.y<box.b)cost+=10;
+  }
+  if(cost<bestCost){best=curve;bestCost=cost;}
+ }
+ world.routes.set(pair.key,best);return best;
+}
+function screenCurve(pair){
+ const route=entityRoute(pair);
+ const project=p=>({x:camera.x+p.x*camera.scale,y:camera.y+p.y*camera.scale});
+ const c1=project(route.c1),c2=project(route.c2);
+ function attach(site,control){
+  const p=project(site),dx=control.x-p.x,dy=control.y-p.y,len=Math.hypot(dx,dy)||1;
+  const gap=scene.visible.has(site.id)?radius(site.id)+4:3;
+  const t=Math.min(.85,gap/len);
+  return {x:p.x+t*dx,y:p.y+t*dy};
+ }
+ const s=attach(route.s,c1),e=attach(route.e,c2);
+ const f=p=>p.x.toFixed(2)+','+p.y.toFixed(2);
+ return {s,c1,c2,e,path:`M${f(s)} C${f(c1)} ${f(c2)} ${f(e)}`};
 }
 
 function edgeColor(p){const types=new Set(p.edges.map(e=>e.p));if(types.size>1)return'#4867a7';const p0=p.edges[0].p;return p0==='CALLS'||p0==='EMITS_TO'?'#008e88':p0==='MAINTAINED_BY'||p0==='GOVERNED_BY'?'#8b64ab':p0==='ASSOCIATED_WITH'?'#8897aa':'#5174aa';}
 function edgeTitle(p){const labels=[...new Set(p.edges.map(e=>predicate(e.p)))];return labels.slice(0,2).join(' / ')+(p.edges.length>1?' · '+p.edges.length+'条':'');}
 function pairDescription(p){return p.edges.map(e=>`${esc(index.get(e.a).name)} <b>${e.directed?'→':'—'}</b> ${esc(index.get(e.b).name)} <span class="edge-kind">${predicate(e.p)}</span>`).join('<br>');}
 function showPairInfo(p,pinned=false){
- const panel=$('edge-info');if(!panel)return;
- panel.innerHTML=`<div class="edge-info-head"><strong>${pinned?'已选连线':'连线预览'}</strong><span>${p.edges.length} 条关系</span>${pinned?'<button id="clear-edge" aria-label="取消选中连线">×</button>':''}</div><div>${pairDescription(p)}</div><small>${pinned?'两端已高亮，其余连线淡化；右侧可查看来源。':'点击固定查看；移开鼠标恢复总览。'}</small>`;
- panel.classList.remove('hidden');if(pinned)$('clear-edge').onclick=()=>{state.pair=null;hoveredPair=null;panel.classList.add('hidden');highlight();renderSide();};
+ const panel=$('edge-info');if(!panel||!p)return;
+ const other=p.a===state.selected?p.b:p.a;
+ const location=scene.nmap.has(other)?'视口内':scene.visible.has(other)?'视口外':'聚合或视口外';
+ panel.innerHTML=`<div class="edge-info-head"><strong>${pinned?'已选连线':'连线预览'}</strong><span>${p.edges.length} 条关系${pinned?' · 对端'+location:''}</span>${pinned?'<button id="clear-edge" aria-label="取消选中连线">×</button>':''}</div><div>${pairDescription(p)}</div><small>${pinned?`<button class="small-btn" id="follow-edge">定位到 ${esc(index.get(other).name)} →</button>`:'点击查看来源并定位到另一端'}</small>`;
+ panel.classList.remove('hidden');if(pinned)$('follow-edge').onclick=()=>explore(other);if(pinned)$('clear-edge').onclick=()=>{state.pair=null;hoveredPair=null;panel.classList.add('hidden');renderGraph(true);renderSide();};
 }
 function showAllRelationships(){
- modal('当前已展开实体之间的全部关系',`<p>共有 ${scene.links.length} 个关系对。逐条选择后，画布只突出该关系与两端，避免把所有连线同时叠在一起。这里只列当前显式节点之间的关系；任意节点的完整邻居仍在“全部直连”。</p>${scene.links.map(p=>`<div class="relation-browser-row"><div>${pairDescription(p)}</div><button class="small-btn" data-inspect-pair="${p.key}">在图中查看 →</button></div>`).join('')}`);
- $('audit-content').querySelectorAll('[data-inspect-pair]').forEach(b=>b.onclick=()=>{const p=scene.links.find(p=>p.key===b.dataset.inspectPair);closeModal();state.selected=p.a;state.pair=p.key;renderGraph(true);renderSide();renderTop();});
+ modal('当前画布的关系',`<p>${state.selected?'包含选中节点在当前筛选范围内的全部 '+scene.direct.size+' 个直连，以及视口内已展开实体间的关系。':'列出视口内两端均已展开的实体关系。'} 共 ${scene.links.length} 个关系对。选择一条可查看来源并定位对端。</p>${scene.links.map(p=>`<div class="relation-browser-row"><div>${pairDescription(p)}</div><button class="small-btn" data-inspect-pair="${p.key}">在图中查看 →</button></div>`).join('')}`);
+ $('audit-content').querySelectorAll('[data-inspect-pair]').forEach(b=>b.onclick=()=>{const p=scene.links.find(p=>p.key===b.dataset.inspectPair);closeModal();state.selected=[p.a,p.b].includes(state.selected)?state.selected:p.a;state.pair=p.key;renderGraph(true);renderSide();renderTop();});
 }
 function renderGraph(preserveCamera=false){
  if(!$('map-stage'))initMap();
  if(!preserveCamera || !world){
-  world=buildWorld();fitBox({x:0,y:0,w:world.w,h:world.h});
+  world=buildWorld();if(state.selected && !world.positions.has(state.selected)){state.selected=null;state.pair=null;renderTop();}fitBox({x:0,y:0,w:world.w,h:world.h});
  }
  scene=layout();hoveredPair=null;
  const hubs=new Set(['inventory','order','payment','monitor']);
@@ -349,16 +509,18 @@ function renderGraph(preserveCamera=false){
  const candidates=[...scene.links].sort((a,b)=>priority(b)-priority(a)||a.key.localeCompare(b.key));
  // Browse every on-screen pair in the relationship list; prioritize the selection on the map.
  if(state.edgeMode==='all')scene.renderLinks=candidates;
- else if(state.selected)scene.renderLinks=candidates.slice(0,15);
+ else if(state.selected)scene.renderLinks=[...candidates.filter(p=>!scene.direct.has(p.key)).slice(0,12),...candidates.filter(p=>scene.direct.has(p.key))];
  else scene.renderLinks=candidates.slice(0,12);
  if(state.pair&&!scene.renderLinks.some(p=>p.key===state.pair)){const p=scene.links.find(p=>p.key===state.pair);if(p)scene.renderLinks.push(p);else state.pair=null;}
- const used=[];const obstacles=[...scene.nodes,...scene.groups.filter(g=>g.inView && g.w>155 && g.h>50).flatMap(g=>[{id:'header-'+g.key,box:{l:g.x+10,r:g.x+176,t:g.y+8,b:g.y+50}},{id:'proxy-'+g.key,box:{l:g.x+g.w-150,r:g.x+g.w-14,t:g.y+10,b:g.y+49}}])];
- for(const p of scene.renderLinks){const a=scene.nmap.get(p.a),b=scene.nmap.get(p.b);p.geometry=routeCurve(a,b,obstacles,used,p.key);p.path=p.geometry.path;used.push(p.geometry);}
- $('overview-head').innerHTML=`<strong>${state.explore?'局部关系：'+esc(index.get(state.explore).name):'关系总览'}</strong><span><small>${world.groups.length} 组 · ${world.components.length} 个连通分量 <span id="bridge-count"></span></small> <button id="group-index" class="small-btn">定位分组</button> <button id="toggle-edges" class="small-btn">连线 ${scene.renderLinks.length}/${scene.links.length} · 逐条查看</button></span>`;
+ const obstacles=[...scene.nodes,...scene.groups.filter(g=>g.inView && g.w>155 && g.h>50).flatMap(g=>[{id:'header-'+g.key,box:{l:g.x+10,r:g.x+176,t:g.y+8,b:g.y+50}},{id:'proxy-'+g.key,box:{l:g.x+g.w-150,r:g.x+g.w-14,t:g.y+10,b:g.y+49}}])];
+ for(const p of scene.renderLinks){p.geometry=screenCurve(p);p.path=p.geometry.path;}
+ $('overview-head').innerHTML=`<strong>${state.selected?'已选 · '+esc(index.get(state.selected).name):'自由模式'}</strong>${state.selected?'<button id="deselect" class="small-btn">取消选中 · 自由模式</button>':''}<span><small>${world.groups.length} 组 · ${world.components.length} 个连通分量 <span id="bridge-count"></span></small> <button id="group-index" class="small-btn">定位分组</button> <button id="toggle-edges" class="small-btn">连线 ${scene.renderLinks.length}/${scene.links.length} · 逐条查看</button></span>`;
  const backgrounds=drawRegions();
  const bridgeCount=$('bridge-count');
  if(scene.bridgeCount)bridgeCount.textContent=' · '+scene.bridgeCount+' 条跨组汇总线';
  $('toggle-edges').disabled=scene.links.length===0;
+ // Keep a pinned trace above other paths even in a high-degree neighbourhood.
+ if(state.pair)scene.renderLinks.sort((a,b)=>Number(a.key===state.pair)-Number(b.key===state.pair));
  const defs=scene.renderLinks.map((p,i)=>`<marker id="arrow-${i}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M1 1L9 5L1 9Z" fill="${edgeColor(p)}"/></marker>`).join('');
  const edgeShapes=scene.renderLinks.map((p,i)=>{
   const ab=p.edges.some(e=>e.directed&&e.a===p.a),ba=p.edges.some(e=>e.directed&&e.a===p.b),docs=new Set(p.edges.flatMap(e=>e.docs.map(d=>d.id))).size,w=1.8+Math.min(1.7,Math.log2(1+docs)*.45),color=edgeColor(p);
@@ -371,13 +533,28 @@ function renderGraph(preserveCamera=false){
    if(obstacles.some(n=>intersects(n.box))||labelBoxes.some(intersects))continue;labelBoxes.push(box);return `<g class="line-label" role="button" tabindex="0" aria-label="Relation ${esc(index.get(p.a).name)} / ${esc(index.get(p.b).name)}" data-label-pair="${p.key}" transform="translate(${pt.x},${pt.y})"><rect x="${-w/2}" y="-13" width="${w}" height="26" rx="13"/><text text-anchor="middle" y="4">${esc(title)}</text></g>`;
   }return'';
  }).join('');
+ const tips=new Map();
+ for(const key of scene.direct){
+  const p=scene.pairs.get(key),id=p.a===state.selected?p.b:p.a;
+  if(scene.visible.has(id))continue;
+  const site=world.positions.get(id),x=camera.x+site.x*camera.scale,y=camera.y+site.y*camera.scale;
+  if(x>=0&&x<=scene.width&&y>=0&&y<=scene.height)tips.set(id,`<circle class="trace-tip" cx="${x}" cy="${y}" r="3"><title>${esc(index.get(id).name)} · 聚合中的直连</title></circle>`);
+ }
  const nodes=scene.nodes.map(n=>{const r=n.r,t=TYPES[n.type],hidden=neighbors(n.id).filter(x=>!scene.visible.has(x.node.id)).length;return `<g class="graph-node" data-node="${n.id}" role="button" tabindex="0" aria-label="${esc(n.name)}，${degree(n.id)}个直连"><title>${esc(n.name)} · ${degree(n.id)}个直连</title><circle cx="${n.x}" cy="${n.y}" r="${r+7}" fill="${t.color}0d"/><circle class="disc" cx="${n.x}" cy="${n.y}" r="${r}" stroke="${t.color}" fill="white"/><text class="node-icon" x="${n.x}" y="${n.y+5}" fill="${t.color}" text-anchor="middle">${t.label.slice(0,1)}</text><rect class="node-label-bg" x="${n.x-70}" y="${n.y+r+5}" width="140" height="39" rx="7"/><text class="node-name" x="${n.x}" y="${n.y+r+21}" text-anchor="middle">${esc(n.name.length>12?n.name.slice(0,11)+'…':n.name)}</text><text class="node-degree" x="${n.x}" y="${n.y+r+36}" text-anchor="middle">直连 ${degree(n.id)}</text>${hidden?`<g class="remainder" data-pivot="${n.id}" role="button" tabindex="0" aria-label="查看${esc(n.name)}的全部直连，${hidden}个未展开" transform="translate(${n.x+r-3},${n.y-r-8})"><rect width="46" height="22" rx="11"/><text x="23" y="15" text-anchor="middle">+${hidden}</text></g>`:''}</g>`;}).join('');
  const svg=$('map-svg');
  svg.setAttribute('viewBox','0 0 '+scene.width+' '+scene.height);
- svg.innerHTML=`<defs>${defs}</defs>${backgrounds}${edgeShapes}${labels}${nodes}`;
+ svg.innerHTML=`<defs>${defs}</defs>${backgrounds}<g class="${scene.direct.size>36?'dense-traces':''}">${edgeShapes}</g>${[...tips.values()].join('')}${labels}${nodes}`;
+ const regions=new Map([...svg.querySelectorAll('[data-region]')].map(el=>[el.dataset.region,el]));
+ for(const bridge of svg.querySelectorAll('.group-bridge')){
+  const mark=active=>{
+   for(const key of [bridge.dataset.a,bridge.dataset.b])regions.get(key)?.classList.toggle('bridge-end',active);
+  };
+  bridge.onpointerenter=()=>mark(true);bridge.onpointerleave=()=>mark(false);
+ }
  if(!world.groups.length)svg.innerHTML='<text x="50%" y="50%" text-anchor="middle" fill="#63748a">当前范围没有匹配实体</text>';
  $('edge-info').classList.add('hidden');
  $('scale-label').textContent=Math.round(camera.scale*100)+'%';
+ if($('deselect'))$('deselect').onclick=clearSelection;
  $('group-index').onclick=groupIndex;
  svg.querySelectorAll('[data-zoom-group]').forEach(el=>activate(el,()=>focusGroup(el.dataset.zoomGroup)));
  svg.querySelectorAll('[data-component]').forEach(el=>activate(el,()=>{
@@ -385,8 +562,8 @@ function renderGraph(preserveCamera=false){
  }));
  $('overview').querySelectorAll('[data-node]').forEach(g=>{g.onclick=e=>{if(!e.target.closest('[data-pivot]'))select(g.dataset.node)};g.ondblclick=e=>{if(!e.target.closest('[data-pivot]'))explore(g.dataset.node)};g.onkeydown=e=>{if(e.target===g&&e.key==='Enter')select(g.dataset.node)};});
  $('overview').querySelectorAll('[data-pivot]').forEach(g=>{g.onclick=e=>{e.stopPropagation();pivot(g.dataset.pivot)};g.onkeydown=e=>{if(e.key==='Enter'){e.stopPropagation();pivot(g.dataset.pivot)}};});
- const selectPair=key=>{const p=scene.links.find(p=>p.key===key);state.selected=[p.a,p.b].includes(state.selected)?state.selected:p.a;state.pair=p.key;hoveredPair=null;renderGraph(true);renderSide();renderTop();if(innerWidth<900)$('side').classList.add('open');};
- const bindPair=(g,key)=>{const p=scene.links.find(p=>p.key===key);g.onclick=e=>{e.stopPropagation();selectPair(key)};g.onkeydown=e=>{if(e.key==='Enter')selectPair(key)};g.onpointerenter=()=>{if(state.pair)return;hoveredPair=key;highlight();showPairInfo(p);};g.onpointerleave=()=>{hoveredPair=null;highlight();if(!state.pair)$('edge-info').classList.add('hidden');};};
+ const selectPair=key=>{const p=scene.pairs.get(key);state.selected=[p.a,p.b].includes(state.selected)?state.selected:p.a;state.pair=p.key;hoveredPair=null;renderGraph(true);renderSide();renderTop();if(innerWidth<900)$('side').classList.add('open');};
+ const bindPair=(g,key)=>{const p=scene.pairs.get(key);g.onclick=e=>{e.stopPropagation();selectPair(key)};g.onkeydown=e=>{if(e.key==='Enter')selectPair(key)};g.onpointerenter=()=>{if(state.pair)return;hoveredPair=key;highlight();showPairInfo(p);};g.onpointerleave=()=>{hoveredPair=null;highlight();if(!state.pair)$('edge-info').classList.add('hidden');};};
  $('overview').querySelectorAll('[data-pair]').forEach(g=>bindPair(g,g.dataset.pair));$('overview').querySelectorAll('[data-label-pair]').forEach(g=>bindPair(g,g.dataset.labelPair));
  $('overview').querySelectorAll('[data-group]').forEach(g=>activate(g,()=>showGroup(g.dataset.group)));
  $('toggle-edges').onclick=showAllRelationships;highlight();renderGraphStatus();if(state.pair)showPairInfo(scene.links.find(p=>p.key===state.pair),true);
@@ -395,10 +572,10 @@ function renderGraph(preserveCamera=false){
 function showGroup(k){const g=scene.groups.find(g=>g.key===k);modal(g.name+' · 全部成员 '+g.list.length,`<p>按 ${scene.field}=${k} 分组。可查看任意成员自身的关系。</p>${g.list.map(n=>`<div class="modal-row"><button class="small-btn" data-member="${n.id}">${esc(n.name)}</button><span>直连 ${degree(n.id)} <button class="small-btn" data-member-pivot="${n.id}">以此为中心 →</button></span></div>`).join('')}`);$('audit-content').querySelectorAll('[data-member]').forEach(b=>b.onclick=()=>{closeModal();spotlight(b.dataset.member)});$('audit-content').querySelectorAll('[data-member-pivot]').forEach(b=>b.onclick=()=>{closeModal();pivot(b.dataset.memberPivot)});}
 function renderGraphStatus(){
  const groupCount=scene.groups.filter(g=>g.inView).length;
- $('status').innerHTML=`范围 ${scene.eligible.length} 个实体 · 按比例展开 ${scene.expanded} · 聚合 ${scene.eligible.length-scene.expanded} <span>视口内 ${groupCount}/${scene.groups.length} 组 · ${scene.nodes.length} 个实体</span><span class="spacer"></span><button id="status-audit">显示情况</button>`;
+ $('status').innerHTML=`范围 ${scene.eligible.length} 个实体 · 按比例展开 ${scene.expanded} · 聚合 ${scene.eligible.length-scene.expanded} <span>视口内 ${groupCount}/${scene.groups.length} 组 · ${scene.nodes.length} 个实体</span>${state.selected?`<span>追踪 ${scene.direct.size} / ${degree(state.selected)} 个直连</span>`:''}<span class="spacer"></span><button id="status-audit">显示情况</button>`;
  $('status-audit').onclick=audit;
 }
-function audit(){if(state.mode==='neighbors'){const all=neighbors(state.focus),f=filtered();modal('直连列表 · '+index.get(state.focus).name,`<p>不同直连 ${all.length}，语义关系 ${ADJ.get(state.focus).length}，已载入 ${all.length}/${all.length}。</p><p>筛选匹配 ${f.length}，排除 ${all.length-f.length}。滚动外的行不代表数据丢失；搜索覆盖全部邻居。</p><p>每个“以此为中心”按钮都会重新读取目标节点的邻接表，并加入导航历史。← 可返回上一个中心和滚动位置。</p>`);}else modal('多中心总览 · 显示口径',`<p>全图 ${N.length} 实体 / ${E.length} 条关系。范围内有 ${scene.eligible.length} 个实体，其中 ${scene.expanded} 个达到当前比例的展开条件，${scene.eligible.length-scene.expanded} 个仍聚合。展开的实体中有 ${scene.nodes.length} 个与视口相交。分组目录覆盖全部 ${scene.groups.length} 组。</p><p>${scene.renderLinks.length} / ${scene.links.length} 条几何线代表 ${scene.renderLinks.reduce((s,p)=>s+p.edges.length,0)} 条语义关系。正反向、多谓词均保留，点击边逐条查看。</p><p>各节点的 +N 表示其<strong>全图直连</strong>中未在画面展开的数量，不同节点可能共享邻居，因此这些数不能相加。点击 +N 进入该节点全范围直连，明确重置当前筛选。</p><p>圆面积按真实全图 degree 对数缩放，线宽按独立演示来源数缩放。所有节点的标签都绘制；页面底部显示当前视口内的分组与实体数。</p>`);}
+function audit(){if(state.mode==='neighbors'){const all=neighbors(state.focus),f=filtered();modal('直连列表 · '+index.get(state.focus).name,`<p>不同直连 ${all.length}，语义关系 ${ADJ.get(state.focus).length}，已载入 ${all.length}/${all.length}。</p><p>筛选匹配 ${f.length}，排除 ${all.length-f.length}。滚动外的行不代表数据丢失；搜索覆盖全部邻居。</p><p>每个“以此为中心”按钮都会重新读取目标节点的邻接表，并加入导航历史。← 可返回上一个中心和滚动位置。</p>`);}else modal('多中心总览 · 显示口径',`<p>全图 ${N.length} 实体 / ${E.length} 条关系。范围内有 ${scene.eligible.length} 个实体，其中 ${scene.expanded} 个达到当前比例的展开条件，${scene.eligible.length-scene.expanded} 个仍聚合。展开的实体中有 ${scene.nodes.length} 个与视口相交。分组目录覆盖全部 ${scene.groups.length} 组。</p><p>${scene.renderLinks.length} / ${scene.links.length} 个关系对已提交到画布，视口会裁切线条。这些关系对代表 ${scene.renderLinks.reduce((s,p)=>s+p.edges.length,0)} 条语义关系。正反向、多谓词均保留，点击边逐条查看。</p><p>各节点的 +N 表示其<strong>全图直连</strong>中未在画面展开的数量，不同节点可能共享邻居，因此这些数不能相加。点击 +N 进入该节点全范围直连，明确重置当前筛选。</p><p>圆面积按真实全图 degree 对数缩放，线宽按独立演示来源数缩放。所有节点的标签都绘制；页面底部显示当前视口内的分组与实体数。</p>`);}
 function activate(el, action){
  el.onclick=e=>{e.stopPropagation();action();};
  el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();action();}};
@@ -422,19 +599,20 @@ function drawRegions(){
    ${showTitle?`<g class="region-title" data-group="${g.key}" role="button" tabindex="0" aria-label="${esc(title)}，查看成员"><title>打开全部 ${g.list.length} 个成员</title><text x="${g.x+11}" y="${g.y+23}">${esc(g.name)}</text><text class="region-count" x="${g.x+11}" y="${g.y+40}">${g.list.length} 个实体</text></g>`:''}
    ${detail?`<g class="group-entry" data-group="${g.key}" role="button" tabindex="0" aria-label="查看${esc(g.name)}全部成员" transform="translate(${g.x+g.w-98},${g.y+10})"><rect width="86" height="24" rx="12"/><text x="43" y="16" text-anchor="middle">${g.capacity===g.list.length?'全部成员':'其余 '+(g.list.length-g.capacity)+' 个'} ›</text></g>`:''}</g>`;
  }).join('');
- // Summary lines terminate at the border of a detailed group, clear of its entities.
  scene.bridgeCount=0;
  const bridges=world.links.map(link=>{
   const a=groupMap.get(link.a),b=groupMap.get(link.b);
-  if((a.capacity&&b.capacity)||(!a.inView&&!b.inView))return '';
-  const dx=b.x+b.w/2-a.x-a.w/2,dy=b.y+b.h/2-a.y-a.h/2;
-  const exit=g=>g.capacity?Math.min(g.w/(2*Math.abs(dx)),g.h/(2*Math.abs(dy))):0;
-  const ta=exit(a),tb=exit(b);
-  const ax=a.x+a.w/2+ta*dx,ay=a.y+a.h/2+ta*dy;
-  const bx=b.x+b.w/2-tb*dx,by=b.y+b.h/2-tb*dy;
-  if(Math.max(ax,bx)<0||Math.min(ax,bx)>scene.width||Math.max(ay,by)<0||Math.min(ay,by)>scene.height)return '';
+  if(a.capacity && b.capacity)return '';
+  const coords=[link.curves[0].s,...link.curves.flatMap(g=>[g.c1,g.c2,g.e])];
+  const points=coords.map(p=>({x:camera.x+p.x*camera.scale,y:camera.y+p.y*camera.scale}));
+  if(points.every(p=>p.x<0)||points.every(p=>p.x>scene.width)||points.every(p=>p.y<0)||points.every(p=>p.y>scene.height))return '';
+  const d=points.map((p,i)=>(i===0?'M ':i%3===1?' C ':' ')+p.x.toFixed(2)+' '+p.y.toFixed(2)).join('');
+  const radius=Math.min(2.9,camera.scale*5);
+  const title=`${esc(a.name)} 与 ${esc(b.name)} · ${link.count} 条跨组关系`;
   scene.bridgeCount++;
-  return `<line class="group-bridge" x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}"><title>跨组 · ${esc(a.name)} / ${esc(b.name)} · ${link.count} 条跨组关系</title></line>`;
+  return `<g class="group-bridge" data-a="${a.key}" data-b="${b.key}" role="img" aria-label="${title}"><title>${title}</title>
+   <path class="bridge-halo" d="${d}"/><path class="bridge-ink" d="${d}"/>
+   <circle cx="${points[0].x}" cy="${points[0].y}" r="${radius}"/><circle cx="${points.at(-1).x}" cy="${points.at(-1).y}" r="${radius}"/><path class="bridge-hit" d="${d}"/></g>`;
  }).join('');
  return frames+plates+bridges;
 }
@@ -494,7 +672,7 @@ function initMap(){
  svg.onpointerup=release;svg.onpointercancel=release;svg.onlostpointercapture=release;
  svg.addEventListener('click',e=>{
   if(ignoreClick){e.preventDefault();e.stopImmediatePropagation();ignoreClick=false;return;}
-  if(!e.target.closest('[role=button]') && (state.pair||state.selected)){state.selected=null;state.pair=null;renderGraph(true);renderSide();renderTop();}
+  if(!e.target.closest('[role=button]') && (state.pair||state.selected))clearSelection();
  },true);
  svg.addEventListener('wheel',e=>{
   e.preventDefault();const r=svg.getBoundingClientRect();
@@ -514,7 +692,7 @@ function hideSearch(){$('search-results').classList.add('hidden');}
 function searchGlobal(){if(!state.q){hideSearch();return;}const q=state.q.toLowerCase(),list=N.filter(n=>n.name.toLowerCase().includes(q)||n.id.includes(q));$('search-results').innerHTML=`<p>全图匹配 ${list.length}，先显示 ${Math.min(30,list.length)} 个。缩小关键词可定位其余对象。</p>${list.slice(0,30).map(n=>`<div class="modal-row"><button class="small-btn" data-hit="${n.id}">${esc(n.name)} · 直连 ${degree(n.id)}</button><button class="small-btn" data-hit-pivot="${n.id}">直连 →</button></div>`).join('')}`;$('search-results').classList.remove('hidden');$('search-results').querySelectorAll('[data-hit]').forEach(b=>b.onclick=()=>spotlight(b.dataset.hit));$('search-results').querySelectorAll('[data-hit-pivot]').forEach(b=>b.onclick=()=>pivot(b.dataset.hitPivot));}
 
 // Reuse the reference page shell; keep all data and state in this module.
-document.querySelector('.brand .muted').remove();document.querySelector('.top>small').textContent='图谱参考 v1.3';document.querySelector('.demo').innerHTML='<label>演示场景 <select id="scene-choice"><option value="business">业务网络 · 4 个域</option><option value="forest">分组森林 · 216 个域</option></select></label><span id="dataset-note"></span>';
+document.querySelector('.brand .muted').remove();document.querySelector('.top>small').textContent='图谱参考 v1.4';document.querySelector('.demo').innerHTML='<label>演示场景 <select id="scene-choice"><option value="business">业务网络 · 4 个域</option><option value="forest">分组森林 · 216 个域</option></select></label><span id="dataset-note"></span>';
 $('scene-choice').value=forest?'forest':'business';
 $('scene-choice').onchange=e=>{const url=new URL(location.href);url.search='';if(e.target.value==='forest')url.searchParams.set('scene','forest');location.href=url.href;};
 document.querySelector('.toolbar').innerHTML=`<div class="search-box"><input id="search" placeholder="搜索全图任意实体…" aria-label="搜索实体" autocomplete="off"><div id="search-results" class="search-results hidden"></div></div><select id="kind" aria-label="实体类型"><option value="all">全部类型</option>${Object.entries(TYPES).map(([k,t])=>`<option value="${k}">${t.label}</option>`).join('')}</select><select id="domain" aria-label="业务域"><option value="all">全部业务域</option>${Object.entries(DOMAINS).map(([k,t])=>`<option value="${k}">${t.label}</option>`).join('')}</select><button id="clear">清除筛选</button><span class="spacer"></span><select id="grouping" aria-label="总览分组"><option value="domain">按业务域分组</option><option value="type">按实体类型分组</option><option value="none">关闭分组底板</option></select><button id="group-help">分组依据</button><button id="audit">显示情况</button>`;
