@@ -31,6 +31,19 @@
 
 .line-label.label-muted{opacity:.08;pointer-events:none}
 .relation-browser-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #e3eaf2}.relation-browser-row>div{font-size:12px;line-height:1.9}.relation-browser-row>button{flex-shrink:0}
+.overview{display:flex;flex-direction:column;min-height:0}
+.map-stage{position:relative;min-height:0;flex:1;background-color:#f8fafc;background-image:radial-gradient(#d6e0e8 .8px,transparent .8px);background-size:20px 20px}
+#map-svg{position:absolute;inset:0;cursor:grab}#map-svg.dragging,#map-svg.dragging *{cursor:grabbing}
+.map-tools{min-height:44px;flex:none;display:flex;gap:6px;align-items:center;justify-content:space-between;padding:4px 16px;background:#f8fafc;border-top:1px solid #dfe6ed}
+.map-key{color:#53697c;font-size:12px}.map-key i{display:inline-block;width:12px;height:9px;background:#deeee8;border:1px solid #9ab5a9;border-radius:2px}.map-hint{color:#617486}
+.map-controls{display:flex;align-items:center;gap:4px}.map-controls button{font-size:12px;padding:4px 9px}.map-controls output{font-variant-numeric:tabular-nums;min-width:40px;text-align:center;font-size:12px}
+.canvas-top{padding:6px 16px;background:white;border-bottom:1px solid var(--line)}.canvas-top small{margin-right:6px}
+.component rect{fill:#ffffffc9;stroke:#bac6d4;stroke-dasharray:4 3}.component{cursor:zoom-in}.component text{fill:#344d65;font-size:12px;font-weight:600}
+.region>rect{cursor:zoom-in}.region-title,.group-entry{cursor:pointer}.region-title text{font-size:16px;fill:#2b4257;font-weight:700}.region-title .region-count{font-size:12px;fill:#526779;font-weight:400}
+.group-entry rect{fill:#ffffffdf;stroke:#b8c8d3}.group-entry text{fill:#425d72;font-size:11px}.group-bridge{stroke:#5f7893;stroke-width:1.1;opacity:.57;pointer-events:none}
+#scene-choice{background:white;border:1px solid #b9cce1;border-radius:5px;padding:2px 5px;font-size:12px;color:#244767}
+#group-search{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:7px}.demo{gap:8px}.demo label{flex:none}
+@media(max-width:700px){.map-hint{display:none}.map-tools{padding:4px 8px}.canvas-top{padding:6px 8px}.demo{padding:0 8px}}
 </style>
 <div class="app">
  <header class="top"><div class="brand"><span class="logo">◈</span>知识关系工作台 <span class="muted" style="font-size:12px;font-weight:400">/ 库存服务</span></div><nav class="switch" aria-label="浏览模式"><button id="mode-overview" class="active">关系总览</button><button id="mode-neighbors">全部直连 <span class="pill">243</span></button></nav><small>图谱 · 参考规范 v1.0</small></header>
@@ -50,11 +63,14 @@
 const $=id=>document.getElementById(id), esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const TYPES={Service:{label:'服务',color:'#356ceb'},Data:{label:'数据',color:'#008574'},Team:{label:'团队',color:'#7753ba'},Policy:{label:'规范',color:'#986617'}};
 const DOMAINS={inventory:{label:'库存与仓配',color:'#e8f3ee'},commerce:{label:'交易与订单',color:'#eaf0ff'},payment:{label:'支付与结算',color:'#f1ebf9'},platform:{label:'平台与治理',color:'#f8f0e4'}};
+const query = new URLSearchParams(location.search);
+const forest = query.get('scene') === 'forest';
 const N=[],E=[],index=new Map(),edgeKeys=new Set();
 function node(id,name,type,domain){const n={id,name,type,domain};N.push(n);index.set(id,n);}
 function hash(s){let h=2166136261;for(const c of s){h^=c.charCodeAt(0);h=Math.imul(h,16777619);}return h>>>0;}
 const predicate=p=>({DEPENDS_ON:'依赖',CALLS:'调用',EMITS_TO:'发布到',READS_FROM:'读取',MAINTAINED_BY:'由团队维护',GOVERNED_BY:'受规范约束',SETTLES_WITH:'对账',ASSOCIATED_WITH:'关联',OBSERVES:'监测'})[p]||p;
 function edge(a,b,p='DEPENDS_ON',directed=true){if(a===b)return;const k=(directed?[a,b]:[a,b].sort()).join('|')+'|'+p;if(edgeKeys.has(k))return;edgeKeys.add(k);const id='r'+E.length;E.push({id,a,b,p,directed,docs:Array.from({length:1+hash(k)%5},(_,i)=>({id:id+'-d'+i,title:DOMAINS[index.get(a).domain].label+'设计说明 '+(i+1),quote:index.get(a).name+' '+predicate(p)+' '+index.get(b).name+'。'}))});}
+if (!forest) {
 [
  ['inventory','库存服务','Service','inventory'],['order','订单服务','Service','commerce'],['payment','支付服务','Service','payment'],['monitor','监控平台','Service','platform'],
  ['redis','Redis 缓存','Data','inventory'],['stock-db','库存数据库','Data','inventory'],['stock-events','库存事件主题','Data','inventory'],['reserve','预留处理器','Service','inventory'],['warehouse','仓配网关','Service','inventory'],['inventory-team','仓配平台团队','Team','inventory'],['inventory-policy','库存一致性规范','Policy','inventory'],
@@ -71,34 +87,67 @@ N.filter(n=>!['payment','orphan'].includes(n.id)&&(n.domain==='payment'||n.domai
 N.filter(n=>!['monitor','orphan'].includes(n.id)&&(n.domain==='platform'||['inventory','order','payment'].includes(n.id))).forEach(n=>edge('monitor',n.id,'OBSERVES'));
 for(const d of Object.keys(DOMAINS)){const a=N.filter(n=>n.domain===d&&!['inventory','order','payment','monitor','orphan'].includes(n.id));a.forEach((n,i)=>{if(i+1<a.length&&i%3!==2)edge(n.id,a[i+1].id,'CALLS');if(i+4<a.length&&i%8===0)edge(n.id,a[i+4].id,'ASSOCIATED_WITH',false);});}
 [['inventory','redis','READS_FROM'],['inventory','stock-db','READS_FROM'],['reserve','stock-events','EMITS_TO'],['cart','promotion','CALLS'],['checkout','payment','CALLS'],['refund','ledger','SETTLES_WITH'],['ledger','clearing','EMITS_TO'],['identity','audit','EMITS_TO'],['order','identity','DEPENDS_ON'],['payment','identity','DEPENDS_ON'],['inventory','config','DEPENDS_ON']].forEach(x=>edge(...x));
+ } else {
+  for (const key of Object.keys(DOMAINS)) delete DOMAINS[key];
+  const colors = ['#e0efea', '#e1eafa', '#eee6f6', '#f5eadb', '#dfeef0', '#e8eddb'];
+  const areas = ['仓储', '交易', '支付', '履约', '风控', '采购', '客服', '数据', '运维'];
+  const types = Object.keys(TYPES);
+  for (let network = 1; network <= 24; network++) {
+    const roots = [];
+    for (let branch = 0; branch < areas.length; branch++) {
+      const code = String(network).padStart(2, '0');
+      const domain = 'f' + code + '-' + branch;
+      DOMAINS[domain] = {label: areas[branch] + ' ' + code, color: colors[branch % colors.length]};
+      const size = 1 + hash(domain) % 36;
+      for (let i = 0; i < size; i++) {
+        const id = domain + '-' + i;
+        node(id, areas[branch] + code + ' · ' + (i ? '组件 ' + i : '服务'), types[i % types.length], domain);
+        if (i) edge(domain + '-' + Math.floor((i - 1) / 3), id, 'CALLS');
+      }
+      roots.push(domain + '-0');
+      if (branch) edge(roots[Math.floor((branch - 1) / 2)], roots[branch], 'DEPENDS_ON');
+    }
+  }
+}
 const ADJ=new Map(N.map(n=>[n.id,[]]));E.forEach(e=>{ADJ.get(e.a).push(e);ADJ.get(e.b).push(e);});const cache=new Map();
 function neighbors(id){if(cache.has(id))return cache.get(id);const m=new Map();for(const e of ADJ.get(id)||[]){const other=e.a===id?e.b:e.a;if(!m.has(other))m.set(other,{node:index.get(other),edges:[],in:false,out:false,assoc:false});const v=m.get(other);v.edges.push(e);if(!e.directed)v.assoc=true;else if(e.a===id)v.out=true;else v.in=true;}const result=[...m.values()].map(v=>({...v,dir:v.in&&v.out?'both':v.in?'in':v.out?'out':'assoc'}));cache.set(id,result);return result;}
 const degree=id=>neighbors(id).length, maxDegree=Math.max(...N.map(n=>degree(n.id)));
 const radius=id=>Math.sqrt(14**2+Math.log1p(degree(id))/Math.log1p(maxDegree)*(35**2-14**2));
 const pairKey=(a,b)=>[a,b].sort().join('|');
 const dirName=d=>({in:'邻居 → 当前节点',out:'当前节点 → 邻居',both:'双向关系',assoc:'仅无向关联'})[d];
-let state={mode:'overview',focus:null,explore:null,selected:null,pair:null,q:'',kind:'all',domain:'all',group:'domain',direction:'all',view:'cards',edgeMode:'key',spotlight:[]};
-let scene=null, camera={scale:1,x:0,y:0}, history=[],hi=0,toastTimer;
-const snap=()=>({...state,spotlight:[...state.spotlight],scroll:$('scroll').scrollTop});
+let state={mode:'overview',focus:null,explore:null,selected:null,pair:null,q:'',kind:'all',domain:'all',group:'domain',direction:'all',view:'cards',edgeMode:'key'};
+let scene=null, world=null, camera={scale:1,x:0,y:0}, history=[],hi=0,toastTimer;
+let frame=0;
+const snap=()=>({...state,camera:{...camera},scroll:$('scroll').scrollTop});
 function navigate(update){history[hi]=snap();state={...state,...update,pair:null};history=history.slice(0,hi+1);history.push(snap());hi++;render();}
-function travel(i){if(i<0||i>=history.length)return;history[hi]=snap();hi=i;state={...history[i],spotlight:[...history[i].spotlight]};render();requestAnimationFrame(()=>$('scroll').scrollTop=state.scroll||0);}
+function travel(i){if(i<0||i>=history.length)return;history[hi]=snap();hi=i;state={...history[i]};render();if(state.mode==='overview' && state.camera){camera={...state.camera};renderGraph(true);renderSide();}requestAnimationFrame(()=>$('scroll').scrollTop=state.scroll||0);}
 function pivot(id){if(!index.has(id))return;hideSearch();navigate({mode:'neighbors',focus:id,explore:null,selected:id,q:'',kind:'all',domain:'all',direction:'all'});}
-function explore(id){if(!index.has(id))return;hideSearch();navigate({mode:'overview',focus:null,explore:id,selected:id,q:'',kind:'all',domain:'all',direction:'all',spotlight:[]});}
-function global(){navigate({mode:'overview',focus:null,explore:null,selected:null,q:'',kind:'all',domain:'all',direction:'all',edgeMode:'key',spotlight:[]});}
+function explore(id){if(!index.has(id))return;hideSearch();navigate({mode:'overview',focus:null,explore:id,selected:id,q:'',kind:'all',domain:'all',direction:'all'});if(!scene.nmap.has(id))locateEntity(id);}
+function global(){navigate({mode:'overview',focus:null,explore:null,selected:null,q:'',kind:'all',domain:'all',direction:'all',edgeMode:'key'});}
 function select(id){if(!index.has(id))return;state.selected=id;state.pair=null;if(state.mode==='overview')renderGraph(true);renderSide();renderTop();highlight();if(innerWidth<900)$('side').classList.add('open');}
-function spotlight(id){state.q='';state.selected=id;state.pair=null;hideSearch();if(state.mode==='overview'){state.kind='all';state.domain='all';if(!state.spotlight.includes(id))state.spotlight.push(id);render();}else select(id);}
+function spotlight(id){
+ if(!index.has(id))return;
+ state.q=''; hideSearch();
+ if(state.mode!=='overview'){select(id);return;}
+ state.kind='all';state.domain='all';state.explore=null;state.selected=id;state.pair=null;
+ render();locateEntity(id);
+ if(innerWidth<900)$('side').classList.add('open');
+}
 function match(n){return(state.kind==='all'||n.type===state.kind)&&(state.domain==='all'||n.domain===state.domain);}
 function filtered(){return neighbors(state.focus).filter(x=>match(x.node)&&(state.direction==='all'||state.direction===x.dir)&&(!state.q||x.node.name.toLowerCase().includes(state.q.toLowerCase())||x.node.id.includes(state.q.toLowerCase()))).sort((a,b)=>a.node.name.localeCompare(b.node.name,'zh-CN')||a.node.id.localeCompare(b.node.id));}
 function toast(t){$('toast').textContent=t;$('toast').classList.remove('hidden');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.add('hidden'),2400);}
 function modal(title,body){$('audit-content').innerHTML=body;$('modal-title').textContent=title;$('audit-overlay').classList.remove('hidden');$('close-audit').focus();}
 function closeModal(){$('audit-overlay').classList.add('hidden');}
 function bindActions(root){root.querySelectorAll('[data-select]').forEach(b=>b.onclick=()=>select(b.dataset.select));root.querySelectorAll('[data-pivot]').forEach(b=>b.onclick=e=>{e.stopPropagation();pivot(b.dataset.pivot)});root.querySelectorAll('[data-explore]').forEach(b=>b.onclick=()=>explore(b.dataset.explore));}
-function groupHelp(){modal('分组依据：明确字段，不按中心强行归属',`<p>总览分组依据：<strong>${state.group==='type'?'实体 type':state.group==='none'?'关闭底板，保留业务域位置':'业务域 domain'}</strong>。</p><p>每个实体都有一个人工设定的演示业务域和实体类型。同组不代表互有关系，高连接节点也不会把所有邻居归进自己的组。跨组边仍保留。</p>${Object.entries(DOMAINS).map(([d,v])=>`<div class="modal-row"><span>${v.label} · ${d}</span><strong>${N.filter(n=>n.domain===d).length} 个</strong></div>`).join('')}<p>类型色不随分组切换改变。直连列表的“入向 / 出向 / 双向 / 无向”则来自该中心的实际邻接边，是另一种分类。生产可用经审核的业务域标签；算法社区应另标算法、快照及命名依据。</p>`);}
-function renderTop(){const target=state.mode==='neighbors'?state.focus:state.selected;$('mode-overview').classList.toggle('active',state.mode==='overview');$('mode-overview').textContent=state.explore?'局部关系总览':'多中心总览';$('mode-neighbors').classList.toggle('active',state.mode==='neighbors');$('mode-neighbors').disabled=!target;$('mode-neighbors').innerHTML=target?'全部直连 <span class="pill">'+degree(target)+'</span>':'全部直连 · 先选节点';$('search').value=state.q;$('search').placeholder=state.mode==='neighbors'?'筛选 '+index.get(state.focus).name+' 的全部邻居…':'搜索全图任意实体…';$('kind').value=state.kind;$('domain').value=state.domain;$('grouping').value=state.group;$('grouping').disabled=state.mode==='neighbors';$('back').disabled=hi===0;$('forward').disabled=hi===history.length-1;$('breadcrumbs').innerHTML=history.map((h,i)=>`${i?' › ':''}<button data-history="${i}" class="${hi===i?'active':''}">${h.mode==='neighbors'?'直连：'+esc(index.get(h.focus).name):h.explore?'局部：'+esc(index.get(h.explore).name):'多中心全景'}</button>`).join('');$('breadcrumbs').querySelectorAll('button').forEach(b=>b.onclick=()=>travel(Number(b.dataset.history)));$('dataset-note').textContent=`完整虚构图：${N.length} 实体 · ${E.length} 关系 · 多超级节点、交叉连接与普通节点关系`;}
+function groupHelp(){
+ const field=state.group==='type'?'实体类型 type':'业务域 domain';
+ modal('区块如何划分',`<p>当前按 <strong>${field}</strong> 汇总实体，每个实体只计入一个组。比如某服务属于仓储域，它调用交易域的服务时，连线会跨越两个区块。切换分组只改变呈现方式。</p><p>彩色底板的面积与组内实体数成正比。组间有实际关系就归入同一连通分量；互不连通的分量各自占一块空间。放大后逐步显示组名、代表实体及关系。点击组名查看成员，点击底板定位该组。</p><p>节点颜色表示实体类型，圆面积随全图直连数对数变化。箭头表示方向，虚线表示无向语义关系，线宽表示演示来源数。远景中连接底板的细线表示跨组关系汇总。</p>`);
+}
+function renderTop(){const target=state.mode==='neighbors'?state.focus:state.selected;$('mode-overview').classList.toggle('active',state.mode==='overview');$('mode-overview').textContent=state.explore?'局部关系总览':'多中心总览';$('mode-neighbors').classList.toggle('active',state.mode==='neighbors');$('mode-neighbors').disabled=!target;$('mode-neighbors').innerHTML=target?'全部直连 <span class="pill">'+degree(target)+'</span>':'全部直连 · 先选节点';$('search').value=state.q;$('search').placeholder=state.mode==='neighbors'?'筛选 '+index.get(state.focus).name+' 的全部邻居…':'搜索全图任意实体…';$('kind').value=state.kind;$('domain').value=state.domain;$('grouping').value=state.group;$('grouping').disabled=state.mode==='neighbors';$('back').disabled=hi===0;$('forward').disabled=hi===history.length-1;$('breadcrumbs').innerHTML=history.map((h,i)=>`${i?' › ':''}<button data-history="${i}" class="${hi===i?'active':''}">${h.mode==='neighbors'?'直连：'+esc(index.get(h.focus).name):h.explore?'局部：'+esc(index.get(h.explore).name):'多中心全景'}</button>`).join('');$('breadcrumbs').querySelectorAll('button').forEach(b=>b.onclick=()=>travel(Number(b.dataset.history)));$('dataset-note').textContent=`完整虚构图：${N.length} 实体 · ${E.length} 条关系`;}
 function render(){renderTop();$('overview').classList.toggle('hidden',state.mode!=='overview');$('overview-head').classList.toggle('hidden',state.mode!=='overview');$('neighbors').classList.toggle('hidden',state.mode!=='neighbors');if(state.mode==='overview')renderGraph();else renderNeighbors();renderSide();}
-function renderSide(){const n=index.get(state.selected);const close='<button class="close-side" onclick="document.getElementById(\'side\').classList.remove(\'open\')">关闭</button>';if(!n){const hubs=[...N].sort((a,b)=>degree(b.id)-degree(a.id)).slice(0,4);$('side').innerHTML=close+`<div class="eyebrow">MULTI-HUB GRAPH</div><h2>多中心关系网络</h2><p class="desc">全景没有默认中心。多个超级节点相连，普通节点也有自己的邻接网络。</p><div class="stats"><div class="stat"><b>${N.length}</b><span>不同实体</span></div><div class="stat"><b>${E.length}</b><span>语义关系记录</span></div></div><div class="notice">点任意节点查看自身信息。节点的 <strong>+N</strong> 和“全部直连”操作，都指向那个节点，不固定指向库存服务。</div><h3>高连接度节点 · 点击查看</h3>${hubs.map(h=>`<button class="hub-row" data-select="${h.id}"><span>${esc(h.name)}<small>${DOMAINS[h.domain].label}</small></span><strong>${degree(h.id)}</strong></button>`).join('')}<hr><h3>视觉编码</h3><p class="desc">节点面积随 log(1+全图直连数) 变化；线宽随演示来源文档数变化。更大、更粗不等于更可信。</p><button class="full" id="side-group-help">查看分组依据</button>`;bindActions($('side'));$('side-group-help').onclick=groupHelp;return;}
- const near=neighbors(n.id),counts={in:0,out:0,both:0,assoc:0};near.forEach(x=>counts[x.dir]++);const visible=new Set(scene?.nodes.map(x=>x.id)||[]);const shown=near.filter(x=>visible.has(x.node.id)).length;const rels=state.pair?E.filter(e=>pairKey(e.a,e.b)===state.pair):state.mode==='neighbors'&&state.focus!==n.id?near.find(x=>x.node.id===state.focus)?.edges||[]:[];
- $('side').innerHTML=close+`<div class="eyebrow">ENTITY DETAILS</div><h2>${esc(n.name)}</h2><span class="type" style="color:${TYPES[n.type].color}">${TYPES[n.type].label}</span> <span class="type">${DOMAINS[n.domain].label}</span><p class="desc">该节点的信息由全图邻接表计算；切换中心不会复用上一个节点的度数或关系。</p><div class="stats"><div class="stat"><b>${near.length}</b><span>全图不同直连实体</span></div><div class="stat"><b>${ADJ.get(n.id).length}</b><span>关联语义关系记录</span></div></div><div class="notice">${state.mode==='overview'?`直连中有 ${shown} 个在画面展开；<strong>${near.length-shown} 个尚未展开</strong>。`:(state.focus===n.id?'这是当前列表中心，可随时点击标题再次选中。':'当前列表仍以 '+esc(index.get(state.focus).name)+' 为中心。可将此邻居切为新中心。')}</div><button class="primary full" data-pivot="${n.id}">${state.mode==='neighbors'&&state.focus!==n.id?'以此为新中心':'查看全部直连'} · ${near.length} →</button><button class="full" data-explore="${n.id}">在总览探索此节点</button><div class="kv"><span>ID / 圆半径</span><span>${n.id} / ${radius(n.id).toFixed(1)}</span></div><hr><h3>该节点的方向分布</h3>${Object.entries(counts).map(([d,c])=>`<div class="kv"><span>${dirName(d)}</span><strong>${c}</strong></div>`).join('')}${rels.length?`<h3>选中关系 · ${rels.length} 条</h3>${rels.map(e=>`<div class="source"><strong>${esc(index.get(e.a).name)} ${e.directed?'→':'—'} ${esc(index.get(e.b).name)}</strong><br>${predicate(e.p)} · ${e.docs.length} 份演示来源<details><summary>来源与原句</summary>${e.docs.map(d=>`<p>${esc(d.title)}<br>${esc(d.quote)}<br><small>虚构证据 · ${d.id}</small></p>`).join('')}</details></div>`).join('')}`:''}<h3>相邻节点 · 继续换中心</h3>${[...near].sort((a,b)=>degree(b.node.id)-degree(a.node.id)).slice(0,5).map(x=>`<div class="kv"><button class="small-btn" data-select="${x.node.id}">${esc(x.node.name)}</button><button class="small-btn" data-pivot="${x.node.id}">转为中心 ${degree(x.node.id)} →</button></div>`).join('')}<small>以上来源和事实均为演示数据，只验证呈现与交互。</small>`;bindActions($('side'));}
+function renderSide(){const n=index.get(state.selected);const close='<button class="close-side" onclick="document.getElementById(\'side\').classList.remove(\'open\')">关闭</button>';if(!n){const hubs=[...N].sort((a,b)=>degree(b.id)-degree(a.id)).slice(0,4);$('side').innerHTML=close+`<div class="eyebrow">MULTI-HUB GRAPH</div><h2>多中心关系网络</h2><p class="desc">${forest?'每个分量包含一棵独立的业务树。点击分量或业务域可定位，放大后可查看实体。':'按业务域查看规模和跨域关系。点击节点可以查看关系证据与全部直连。'}</p><div class="stats"><div class="stat"><b>${N.length}</b><span>不同实体</span></div><div class="stat"><b>${E.length}</b><span>语义关系记录</span></div></div><div class="notice">节点旁的 <strong>+N</strong> 表示当前比例下尚未展开的直连邻居数。点击可查看该节点的全部直连。</div><h3>高连接度节点 · 点击查看</h3>${hubs.map(h=>`<button class="hub-row" data-select="${h.id}"><span>${esc(h.name)}<small>${DOMAINS[h.domain].label}</small></span><strong>${degree(h.id)}</strong></button>`).join('')}<hr><h3>视觉编码</h3><p class="desc">节点面积随 log(1+全图直连数) 变化；线宽随演示来源文档数变化。更大、更粗不等于更可信。</p><button class="full" id="side-group-help">查看分组依据</button>`;bindActions($('side'));$('side-group-help').onclick=groupHelp;return;}
+ const near=neighbors(n.id),counts={in:0,out:0,both:0,assoc:0};near.forEach(x=>counts[x.dir]++);const visible=scene?.visible||new Set();const shown=near.filter(x=>visible.has(x.node.id)).length;const rels=state.pair?E.filter(e=>pairKey(e.a,e.b)===state.pair):state.mode==='neighbors'&&state.focus!==n.id?near.find(x=>x.node.id===state.focus)?.edges||[]:[];
+ $('side').innerHTML=close+`<div class="eyebrow">ENTITY DETAILS</div><h2>${esc(n.name)}</h2><span class="type" style="color:${TYPES[n.type].color}">${TYPES[n.type].label}</span> <span class="type">${DOMAINS[n.domain].label}</span><p class="desc">该节点的信息由全图邻接表计算；切换中心不会复用上一个节点的度数或关系。</p><div class="stats"><div class="stat"><b>${near.length}</b><span>全图不同直连实体</span></div><div class="stat"><b>${ADJ.get(n.id).length}</b><span>关联语义关系记录</span></div></div><div class="notice">${state.mode==='overview'?`直连中有 ${shown} 个已在当前比例展开，<strong>${near.length-shown} 个仍聚合或在范围外</strong>。`:(state.focus===n.id?'这是当前列表中心，可随时点击标题再次选中。':'当前列表仍以 '+esc(index.get(state.focus).name)+' 为中心。可将此邻居切为新中心。')}</div><button class="primary full" data-pivot="${n.id}">${state.mode==='neighbors'&&state.focus!==n.id?'以此为新中心':'查看全部直连'} · ${near.length} →</button><button class="full" data-explore="${n.id}">在总览探索此节点</button><div class="kv"><span>ID / 圆半径</span><span>${n.id} / ${radius(n.id).toFixed(1)}</span></div><hr><h3>该节点的方向分布</h3>${Object.entries(counts).map(([d,c])=>`<div class="kv"><span>${dirName(d)}</span><strong>${c}</strong></div>`).join('')}${rels.length?`<h3>选中关系 · ${rels.length} 条</h3>${rels.map(e=>`<div class="source"><strong>${esc(index.get(e.a).name)} ${e.directed?'→':'—'} ${esc(index.get(e.b).name)}</strong><br>${predicate(e.p)} · ${e.docs.length} 份演示来源<details><summary>来源与原句</summary>${e.docs.map(d=>`<p>${esc(d.title)}<br>${esc(d.quote)}<br><small>虚构证据 · ${d.id}</small></p>`).join('')}</details></div>`).join('')}`:''}<h3>相邻节点 · 继续换中心</h3>${[...near].sort((a,b)=>degree(b.node.id)-degree(a.node.id)).slice(0,5).map(x=>`<div class="kv"><button class="small-btn" data-select="${x.node.id}">${esc(x.node.name)}</button><button class="small-btn" data-pivot="${x.node.id}">转为中心 ${degree(x.node.id)} →</button></div>`).join('')}<small>以上来源和事实均为演示数据，只验证呈现与交互。</small>`;bindActions($('side'));}
 function renderNeighbors(){const focus=index.get(state.focus),all=neighbors(focus.id),data=filtered(),counts={in:0,out:0,both:0,assoc:0};all.forEach(x=>counts[x.dir]++);$('focus-head-content').innerHTML=`<button class="focus-select"><strong>${esc(focus.name)} 的全部直连 <span class="pill">${all.length}</span></strong><small>点击标题查看中心自身 · 每个邻居均可切为新中心</small></button>`;$('focus-head-content').querySelector('button').onclick=()=>select(focus.id);$('groups').innerHTML=[['all','全部 '+all.length],...Object.entries(counts).map(([d,c])=>[d,dirName(d)+' '+c])].map(([d,l])=>`<button class="${state.direction===d?'active':''}" data-dir="${d}">${l}</button>`).join('');$('groups').querySelectorAll('button').forEach(b=>b.onclick=()=>{state.direction=b.dataset.dir;renderNeighbors()});$('resultbar').innerHTML=`<strong>匹配 ${data.length} / ${all.length} 个直连</strong><span>方向以 ${esc(focus.name)} 为准</span><span class="spacer"></span><span>${ADJ.get(focus.id).length} 条关系记录</span>`;$('cards').classList.toggle('active',state.view==='cards');$('table').classList.toggle('active',state.view==='table');
  const card=x=>`<article class="neighbor-card ${state.selected===x.node.id?'selected':''}" data-card="${x.node.id}" style="border-left-color:${TYPES[x.node.type].color}"><button class="card-name" data-select="${x.node.id}" title="${esc(x.node.name)}">${esc(x.node.name)}</button><small>${TYPES[x.node.type].label} · ${DOMAINS[x.node.domain].label}</small><small>与中心 ${x.edges.length} 条关系 · 自身直连 <strong>${degree(x.node.id)}</strong></small><div class="card-actions"><button data-select="${x.node.id}">详情</button><button data-pivot="${x.node.id}">以此为中心 →</button></div></article>`;
  if(!data.length)$('scroll').innerHTML=`<div class="empty">${all.length?'当前筛选没有匹配。清除筛选恢复全部邻居。':'此实体没有直连关系。可从导航历史返回。'}</div>`;else if(state.view==='cards'){const dirs=Object.keys(counts).filter(d=>state.direction==='all'||d===state.direction);$('scroll').innerHTML=`<div class="columns" style="grid-template-columns:repeat(${dirs.length},minmax(170px,1fr));${dirs.length===4?'min-width:740px':''}">${dirs.map(d=>{const a=data.filter(x=>x.dir===d);return `<div class="lane"><div class="lane-head"><strong>${dirName(d)}</strong><span>匹配 ${a.length} · 参照 ${esc(focus.name)}</span></div>${a.map(card).join('')}${a.length?'':'<div class="empty" style="padding:15px">无匹配</div>'}</div>`;}).join('')}</div>`;}else $('scroll').innerHTML=`<table class="table"><thead><tr><th>邻居</th><th>相对当前中心的方向</th><th>与中心关系数</th><th>自身直连数</th><th>继续探索</th></tr></thead><tbody>${data.map(x=>`<tr data-card="${x.node.id}"><td><button class="name-btn" data-select="${x.node.id}"><strong>${esc(x.node.name)}</strong><br><small>${x.node.id}</small></button></td><td>${dirName(x.dir)}</td><td>${x.edges.length}</td><td>${degree(x.node.id)}</td><td><button class="small-btn" data-pivot="${x.node.id}">以此为中心 →</button></td></tr>`).join('')}</tbody></table>`;
@@ -114,53 +163,162 @@ function highlight(){
  $('scroll').querySelectorAll('[data-card]').forEach(g=>g.classList.toggle('selected',g.dataset.card===state.selected));
 }
 
-function layout(){
- const eligible=(state.explore?[index.get(state.explore),...neighbors(state.explore).map(x=>x.node)]:N).filter(match);
- for(const id of state.spotlight)if(!eligible.some(n=>n.id===id))eligible.push(index.get(id));
- const field=state.group==='type'?'type':'domain',defs=field==='type'?TYPES:DOMAINS,groups=[];
- for(const [key,def] of Object.entries(defs)){
-  const list=eligible.filter(n=>n[field]===key).sort((a,b)=>degree(b.id)-degree(a.id)||a.id.localeCompare(b.id));if(!list.length)continue;
-  const chosen=list.slice(0,1);
-  // Prefer real named non-hub neighbors of the representative; avoid filling the scene with arbitrary leaves.
-  const real=list.slice(1).filter(n=>!/-\d/.test(n.id));
-  chosen.push(...real.slice(0,3));
-  for(const n of list)if(chosen.length<4&&!chosen.includes(n))chosen.push(n);
-  for(const id of [...state.spotlight,state.explore]){const n=list.find(x=>x.id===id);if(n&&!chosen.includes(n))chosen.push(n);}
-  groups.push({key,name:def.label,color:field==='type'?def.color+'0b':def.color,list,chosen});
+// Pack boxes with their intrinsic dimensions. Changing the camera never repacks them.
+function pack(boxes, gap, aspect) {
+ if (!boxes.length) return {w:1,h:1};
+ const area = boxes.reduce((sum,b)=>sum+(b.w+gap)*(b.h+gap),0);
+ const widest = Math.max(...boxes.map(b=>b.w));
+ let best;
+ for (const factor of [.8,.95,1.1,1.3,1.5]) {
+  const limit = Math.max(widest, Math.sqrt(area*aspect)*factor);
+  let x=0,y=0,rowHeight=0,w=0;
+  const points=[];
+  for (const box of boxes) {
+   if (x && x+box.w>limit){y+=rowHeight+gap;x=0;rowHeight=0;}
+   points.push({x,y});w=Math.max(w,x+box.w);
+   x+=box.w+gap;rowHeight=Math.max(rowHeight,box.h);
+  }
+  const h=y+rowHeight, cost=Math.max(w/aspect,h);
+  if (!best || cost<best.cost) best={points,w,h,cost};
  }
- const nodes=[];let y=28;
- for(let i=0;i<groups.length;i+=2){
-  const row=groups.slice(i,i+2),height=Math.max(...row.map(g=>330+Math.max(0,Math.ceil((g.chosen.length-4)/3))*135));
-  row.forEach((g,col)=>{
-   Object.assign(g,{x:38+col*650,y,w:554,h:height});
-   const slots=col===0?[[436,173],[114,113],[265,83],[213,271]]:[[116,173],[438,113],[285,83],[336,271]];
-   g.chosen.forEach((n,j)=>{const s=slots[j]||[105+(j-4)%3*170,405+Math.floor((j-4)/3)*135];const p={...n,x:g.x+s[0],y:g.y+s[1],r:radius(n.id)};p.box={l:p.x-70,r:p.x+70,t:p.y-p.r-10,b:p.y+p.r+48};nodes.push(p);});
-  });y+=height+108;
+ boxes.forEach((box,i)=>Object.assign(box,best.points[i]));
+ return {w:best.w,h:best.h};
+}
+
+// Persistent quadtree cell centres. Each deeper level fills gaps between older sites.
+function assignSites(group){
+ const sites=[];
+ for(let depth=0;sites.length<group.ranked.length;depth++){
+  const side=2**depth;
+  for(let i=0;i<side*side && sites.length<group.ranked.length;i++){
+   // Interleave quadrants so the next four representatives cover the whole block.
+   let col=0,row=0,v=i;
+   for(let bit=0;bit<depth;bit++,v=Math.floor(v/4)){
+    col=2*col+(v&1);row=2*row+((v>>1)&1);
+   }
+   const x=group.w*(depth===1?(col ? .8 : .2):(col+.5)/side);
+   const y=group.h*(depth===1?(row ? .76 : .30):(row+.5)/side);
+   const n=group.ranked[sites.length];
+   const top=radius(n.id)+12,bottom=radius(n.id)+46;
+   let reveal=Math.max(83/x,83/(group.w-x),(48+top)/y,(bottom+5)/(group.h-y));
+   for(const old of sites){
+    const vertical=y>=old.y?old.bottom+top:bottom+old.top;
+    reveal=Math.max(reveal,Math.min(155/Math.abs(x-old.x),(vertical+8)/Math.abs(y-old.y)));
+   }
+   sites.push({n,x,y,reveal,top,bottom});
+  }
+ }
+ return sites;
+}
+function buildWorld() {
+ const eligible=(state.explore?[index.get(state.explore),...neighbors(state.explore).map(x=>x.node)]:N).filter(match);
+ const field=state.group==='type'?'type':'domain', defs=field==='type'?TYPES:DOMAINS;
+ const members=new Map();
+ for(const n of eligible){
+  if(!members.has(n[field]))members.set(n[field],[]);
+  members.get(n[field]).push(n);
+ }
+ const groups=[], groupByKey=new Map(), links=new Map();
+ for(const [key,def] of Object.entries(defs)){
+  const list=members.get(key);if(!list)continue;
+  list.sort((a,b)=>degree(b.id)-degree(a.id)||a.id.localeCompare(b.id));
+  const named=list.slice(1).filter(n=>!/-\d/.test(n.id)).slice(0,3);
+  const first=new Set([list[0],...named]);
+  const area=2048*list.length;
+  const g={key,name:def.label,color:field==='type'?def.color+'16':def.color,
+   list,ranked:[...first,...list.filter(n=>!first.has(n))],adj:new Set(),
+   w:Math.sqrt(area*1.65),h:Math.sqrt(area/1.65)};
+  g.sites=assignSites(g);groups.push(g);groupByKey.set(key,g);
+ }
+ const ids=new Set(eligible.map(n=>n.id));
+ for(const e of E){
+  if(!ids.has(e.a)||!ids.has(e.b))continue;
+  const a=index.get(e.a)[field],b=index.get(e.b)[field];if(a===b)continue;
+  const key=pairKey(a,b);
+  if(!links.has(key))links.set(key,{a,b,count:0});
+  links.get(key).count++;
+  groupByKey.get(a).adj.add(b);groupByKey.get(b).adj.add(a);
+ }
+ const components=[],seen=new Set();
+ for(const start of groups){
+  if(seen.has(start.key))continue;
+  const queue=[start],children=[];seen.add(start.key);
+  for(let i=0;i<queue.length;i++){
+   const g=queue[i];children.push(g);
+   for(const k of g.adj)if(!seen.has(k)){seen.add(k);queue.push(groupByKey.get(k));}
+  }
+  const dim=pack(children,42,1.65);
+  const part={id:components.length+1,children,...dim};
+  for(const g of children)g.component=part.id;
+  components.push(part);
+ }
+ const framed=components.length>1;
+ if(framed)for(const c of components){c.w+=48;c.h+=100;}
+ const bounds=pack(components,76,1.65);
+ for(const c of components)for(const g of c.children){g.x+=c.x+(framed?24:0);g.y+=c.y+(framed?76:0);}
+ return {eligible,field,groups,groupByKey,components,links:[...links.values()],...bounds};
+}
+
+const unit=.86;
+function viewport(){
+ const r=$('map-stage').getBoundingClientRect();
+ return {width:Math.max(1,r.width/unit),height:Math.max(1,r.height/unit)};
+}
+function fitBox(box){
+ const {width,height}=viewport();
+ const scale=Math.min((width-32)/box.w,(height-32)/box.h,32);
+ camera={scale:Math.max(.01,scale),x:width/2-(box.x+box.w/2)*scale,y:height/2-(box.y+box.h/2)*scale};
+}
+function rectOnScreen(box){
+ return {x:box.x*camera.scale+camera.x,y:box.y*camera.scale+camera.y,w:box.w*camera.scale,h:box.h*camera.scale};
+}
+function layout(){
+ const {width,height}=viewport(),nodes=[],groups=[],expandedIds=new Set();
+ const touches=(x,y,w,h)=>x+w>=0&&x<=width&&y+h>=0&&y<=height;
+ let expanded=0;
+ for(const source of world.groups){
+  const g={...source,...rectOnScreen(source),chosen:[]};
+  g.inView=touches(g.x,g.y,g.w,g.h);
+  for(const site of source.sites){
+   if(camera.scale<site.reveal)continue;
+   const n=site.n;
+   g.chosen.push(n);expandedIds.add(n.id);
+   const x=g.x+site.x*camera.scale,y=g.y+site.y*camera.scale;
+   if(g.inView && touches(x-74,y-site.top,148,site.top+site.bottom)){
+    nodes.push({...n,x,y,r:radius(n.id),box:{l:x-72,r:x+74,t:y-site.top,b:y+site.bottom}});
+   }
+  }
+  const capacity=g.chosen.length;
+  expanded+=capacity;
+  g.capacity=capacity;groups.push(g);
  }
  const visible=new Set(nodes.map(n=>n.id)),pairs=new Map();
- for(const e of E){if(!visible.has(e.a)||!visible.has(e.b))continue;const k=pairKey(e.a,e.b);if(!pairs.has(k))pairs.set(k,{key:k,a:[e.a,e.b].sort()[0],b:[e.a,e.b].sort()[1],edges:[]});pairs.get(k).edges.push(e);}
- const nmap=new Map(nodes.map(n=>[n.id,n]));
- const width=1280,height=Math.max(y+40,840);
- const links=[...pairs.values()].map(p=>({...p,geometry:null}));
- return{eligible,groups,nodes,links,width,height,visible,field,nmap};
+ for(const n of nodes)for(const e of ADJ.get(n.id)){
+  if(e.a!==n.id||!visible.has(e.b))continue;
+  const k=pairKey(e.a,e.b);
+  if(!pairs.has(k)){const [a,b]=[e.a,e.b].sort();pairs.set(k,{key:k,a,b,edges:[]});}
+  pairs.get(k).edges.push(e);
+ }
+ return {eligible:world.eligible,field:world.field,groups,nodes,expanded,width,height,visible:expandedIds,
+  links:[...pairs.values()],nmap:new Map(nodes.map(n=>[n.id,n]))};
 }
 
 function curvePoint(g,t){const u=1-t;return{x:u*u*u*g.s.x+3*u*u*t*g.c1.x+3*u*t*t*g.c2.x+t*t*t*g.e.x,y:u*u*u*g.s.y+3*u*u*t*g.c1.y+3*u*t*t*g.c2.y+t*t*t*g.e.y};}
 function routeCurve(a,b,obstacles,used,seed){
  const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1;
- const angles=[0,-30,-60,-90,-120,-150,180,30,150];
+ const angles=[0,-55,-115,180,55,115];
  let best=null;
- for(const aa of angles)for(const bb of angles)for(const reach of [42,Math.min(150,len*.32),Math.min(220,len*.55)]){
+ for(const aa of angles)for(const bb of angles)for(const reach of [Math.min(95,len*.25),Math.min(175,len*.47)]){
   const u={x:Math.cos(aa*Math.PI/180),y:Math.sin(aa*Math.PI/180)},v={x:Math.cos(bb*Math.PI/180),y:Math.sin(bb*Math.PI/180)};
   const s={x:a.x+u.x*(a.r+7),y:a.y+u.y*(a.r+7)},e={x:b.x+v.x*(b.r+9),y:b.y+v.y*(b.r+9)};
   const c1={x:s.x+u.x*reach,y:s.y+u.y*reach},c2={x:e.x+v.x*reach,y:e.y+v.y*reach};
   const g={s,c1,c2,e};let cost=0,last=s,samples=[];
-  for(let i=1;i<=36;i++){
-   const t=i/36,p=curvePoint(g,t);samples.push(p);cost+=Math.hypot(p.x-last.x,p.y-last.y)*.08;last=p;
+  for(let i=1;i<=18;i++){
+   const t=i/18,p=curvePoint(g,t);samples.push(p);cost+=Math.hypot(p.x-last.x,p.y-last.y)*.08;last=p;
    for(const n of obstacles){const endpoint=n.id===a.id||n.id===b.id;const k=endpoint?{l:n.x-70,r:n.x+70,t:n.y+n.r+5,b:n.y+n.r+45}:n.box;if(p.x>k.l-5&&p.x<k.r+5&&p.y>k.t-5&&p.y<k.b+5)cost+=600;}
    if(Math.abs(dx)<100&&Math.abs(dy)>250){const left=a.x<scene.width/2;if(left&&p.x>a.x+15||!left&&p.x<a.x-15)cost+=300;}
    for(const old of used)for(let k=1;k<old.samples.length-1;k+=4){const q=old.samples[k],d=Math.hypot(p.x-q.x,p.y-q.y);if(d<14)cost+=(14-d)*.38;}
-   if(p.x<20||p.y<20||p.x>scene.width-20||p.y>scene.height-76)cost+=1200;
+   if(p.x<20||p.y<20||p.x>scene.width-20||p.y>scene.height-8)cost+=1200;
   }
   if(!best||cost<best.cost)best={...g,cost,samples};
  }
@@ -181,19 +339,26 @@ function showAllRelationships(){
  $('audit-content').querySelectorAll('[data-inspect-pair]').forEach(b=>b.onclick=()=>{const p=scene.links.find(p=>p.key===b.dataset.inspectPair);closeModal();state.selected=p.a;state.pair=p.key;renderGraph(true);renderSide();renderTop();});
 }
 function renderGraph(preserveCamera=false){
- const oldScene=scene;scene=layout();if(!preserveCamera)camera={scale:1,x:0,y:0};hoveredPair=null;
+ if(!$('map-stage'))initMap();
+ if(!preserveCamera || !world){
+  world=buildWorld();fitBox({x:0,y:0,w:world.w,h:world.h});
+ }
+ scene=layout();hoveredPair=null;
  const hubs=new Set(['inventory','order','payment','monitor']);
  const priority=p=>(p.a===state.selected||p.b===state.selected?1000:0)+(hubs.has(p.a)&&hubs.has(p.b)?400:0)+(!hubs.has(p.a)&&!hubs.has(p.b)?70:0)+p.edges.length;
  const candidates=[...scene.links].sort((a,b)=>priority(b)-priority(a)||a.key.localeCompare(b.key));
- // A smaller explicitly disclosed overview is readable; selected nodes retain all displayed-endpoint links.
+ // Browse every on-screen pair in the relationship list; prioritize the selection on the map.
  if(state.edgeMode==='all')scene.renderLinks=candidates;
- else if(state.selected){const selected=candidates.filter(p=>p.a===state.selected||p.b===state.selected);scene.renderLinks=[...selected,...candidates.filter(p=>!selected.includes(p)).slice(0,Math.max(0,15-selected.length))];}
- else { const backbone=new Set(['inventory|order','inventory|payment','monitor|payment','monitor|order']); scene.renderLinks=candidates.filter(p=>backbone.has(p.key)||!hubs.has(p.a)&&!hubs.has(p.b)).slice(0,12); }
+ else if(state.selected)scene.renderLinks=candidates.slice(0,15);
+ else scene.renderLinks=candidates.slice(0,12);
  if(state.pair&&!scene.renderLinks.some(p=>p.key===state.pair)){const p=scene.links.find(p=>p.key===state.pair);if(p)scene.renderLinks.push(p);else state.pair=null;}
- const used=[];const obstacles=[...scene.nodes,...scene.groups.flatMap(g=>[{id:'header-'+g.key,box:{l:g.x+10,r:g.x+176,t:g.y+8,b:g.y+50}},{id:'proxy-'+g.key,box:{l:g.x+g.w-150,r:g.x+g.w-14,t:g.y+10,b:g.y+49}}])];
+ const used=[];const obstacles=[...scene.nodes,...scene.groups.filter(g=>g.inView && g.w>155 && g.h>50).flatMap(g=>[{id:'header-'+g.key,box:{l:g.x+10,r:g.x+176,t:g.y+8,b:g.y+50}},{id:'proxy-'+g.key,box:{l:g.x+g.w-150,r:g.x+g.w-14,t:g.y+10,b:g.y+49}}])];
  for(const p of scene.renderLinks){const a=scene.nmap.get(p.a),b=scene.nmap.get(p.b);p.geometry=routeCurve(a,b,obstacles,used,p.key);p.path=p.geometry.path;used.push(p.geometry);}
- $('overview-head').innerHTML=`<strong>${state.explore?'局部关系：'+esc(index.get(state.explore).name):'多中心关系 · 直接追踪起点与终点'}</strong><span><small>展开 ${scene.nodes.length} / ${scene.eligible.length} · </small><button id="toggle-edges" class="small-btn">连线 ${scene.renderLinks.length}/${scene.links.length} · 逐条查看</button></span>`;
- const backgrounds=scene.groups.map(g=>state.group==='none'?'':`<g><rect x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" rx="28" fill="${g.color}" stroke="#e1e8f0"/><text class="cluster-title" x="${g.x+20}" y="${g.y+24}">${g.name}</text><text class="cluster-sub" x="${g.x+20}" y="${g.y+42}">${g.list.length} 成员 · 展开 ${g.chosen.length}</text>${g.list.length>g.chosen.length?`<g class="group-proxy" data-group="${g.key}" role="button" tabindex="0" transform="translate(${g.x+g.w-147},${g.y+15})"><rect width="128" height="29" rx="14"/><text x="64" y="19" text-anchor="middle">其余 ${g.list.length-g.chosen.length} 个 ›</text></g>`:''}</g>`).join('');
+ $('overview-head').innerHTML=`<strong>${state.explore?'局部关系：'+esc(index.get(state.explore).name):'关系总览'}</strong><span><small>${world.groups.length} 组 · ${world.components.length} 个连通分量 <span id="bridge-count"></span></small> <button id="group-index" class="small-btn">定位分组</button> <button id="toggle-edges" class="small-btn">连线 ${scene.renderLinks.length}/${scene.links.length} · 逐条查看</button></span>`;
+ const backgrounds=drawRegions();
+ const bridgeCount=$('bridge-count');
+ if(scene.bridgeCount)bridgeCount.textContent=' · '+scene.bridgeCount+' 条跨组汇总线';
+ $('toggle-edges').disabled=scene.links.length===0;
  const defs=scene.renderLinks.map((p,i)=>`<marker id="arrow-${i}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M1 1L9 5L1 9Z" fill="${edgeColor(p)}"/></marker>`).join('');
  const edgeShapes=scene.renderLinks.map((p,i)=>{
   const ab=p.edges.some(e=>e.directed&&e.a===p.a),ba=p.edges.some(e=>e.directed&&e.a===p.b),docs=new Set(p.edges.flatMap(e=>e.docs.map(d=>d.id))).size,w=1.8+Math.min(1.7,Math.log2(1+docs)*.45),color=edgeColor(p);
@@ -207,33 +372,156 @@ function renderGraph(preserveCamera=false){
   }return'';
  }).join('');
  const nodes=scene.nodes.map(n=>{const r=n.r,t=TYPES[n.type],hidden=neighbors(n.id).filter(x=>!scene.visible.has(x.node.id)).length;return `<g class="graph-node" data-node="${n.id}" role="button" tabindex="0" aria-label="${esc(n.name)}，${degree(n.id)}个直连"><title>${esc(n.name)} · ${degree(n.id)}个直连</title><circle cx="${n.x}" cy="${n.y}" r="${r+7}" fill="${t.color}0d"/><circle class="disc" cx="${n.x}" cy="${n.y}" r="${r}" stroke="${t.color}" fill="white"/><text class="node-icon" x="${n.x}" y="${n.y+5}" fill="${t.color}" text-anchor="middle">${t.label.slice(0,1)}</text><rect class="node-label-bg" x="${n.x-70}" y="${n.y+r+5}" width="140" height="39" rx="7"/><text class="node-name" x="${n.x}" y="${n.y+r+21}" text-anchor="middle">${esc(n.name.length>12?n.name.slice(0,11)+'…':n.name)}</text><text class="node-degree" x="${n.x}" y="${n.y+r+36}" text-anchor="middle">直连 ${degree(n.id)}</text>${hidden?`<g class="remainder" data-pivot="${n.id}" role="button" tabindex="0" aria-label="查看${esc(n.name)}的全部直连，${hidden}个未展开" transform="translate(${n.x+r-3},${n.y-r-8})"><rect width="46" height="22" rx="11"/><text x="23" y="15" text-anchor="middle">+${hidden}</text></g>`:''}</g>`;}).join('');
- $('overview').innerHTML=`<svg viewBox="0 0 ${scene.width} ${scene.height}" aria-label="可追踪曲线的多中心关系图"><defs>${defs}<pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".6" fill="#dbe4ef"/></pattern></defs><rect width="${scene.width}" height="${scene.height}" fill="url(#grid)"/><g id="zoom-layer">${backgrounds}${edgeShapes}${labels}${nodes}</g></svg><div id="edge-info" class="edge-info hidden"></div><div class="edge-guidance">指向连线查看两端 · 点击固定高亮 · 点击空白恢复</div><div class="legend"><span><i class="dot" style="background:#356ceb"></i>服务</span><span><i class="dot" style="background:#008574"></i>数据</span><span><i class="dot" style="background:#7753ba"></i>团队</span><span><i class="dot" style="background:#986617"></i>规范</span><span>箭头 = 方向</span><span>虚线 = 无向关联</span><span>粗细 = 演示来源数</span></div><div class="zoom"><button id="minus">−</button><button id="fit">适应已展开</button><button id="plus">＋</button></div>`;
+ const svg=$('map-svg');
+ svg.setAttribute('viewBox','0 0 '+scene.width+' '+scene.height);
+ svg.innerHTML=`<defs>${defs}</defs>${backgrounds}${edgeShapes}${labels}${nodes}`;
+ if(!world.groups.length)svg.innerHTML='<text x="50%" y="50%" text-anchor="middle" fill="#63748a">当前范围没有匹配实体</text>';
+ $('edge-info').classList.add('hidden');
+ $('scale-label').textContent=Math.round(camera.scale*100)+'%';
+ $('group-index').onclick=groupIndex;
+ svg.querySelectorAll('[data-zoom-group]').forEach(el=>activate(el,()=>focusGroup(el.dataset.zoomGroup)));
+ svg.querySelectorAll('[data-component]').forEach(el=>activate(el,()=>{
+  fitBox(world.components[Number(el.dataset.component)-1]);renderGraph(true);renderSide();
+ }));
  $('overview').querySelectorAll('[data-node]').forEach(g=>{g.onclick=e=>{if(!e.target.closest('[data-pivot]'))select(g.dataset.node)};g.ondblclick=e=>{if(!e.target.closest('[data-pivot]'))explore(g.dataset.node)};g.onkeydown=e=>{if(e.target===g&&e.key==='Enter')select(g.dataset.node)};});
  $('overview').querySelectorAll('[data-pivot]').forEach(g=>{g.onclick=e=>{e.stopPropagation();pivot(g.dataset.pivot)};g.onkeydown=e=>{if(e.key==='Enter'){e.stopPropagation();pivot(g.dataset.pivot)}};});
  const selectPair=key=>{const p=scene.links.find(p=>p.key===key);state.selected=[p.a,p.b].includes(state.selected)?state.selected:p.a;state.pair=p.key;hoveredPair=null;renderGraph(true);renderSide();renderTop();if(innerWidth<900)$('side').classList.add('open');};
  const bindPair=(g,key)=>{const p=scene.links.find(p=>p.key===key);g.onclick=e=>{e.stopPropagation();selectPair(key)};g.onkeydown=e=>{if(e.key==='Enter')selectPair(key)};g.onpointerenter=()=>{if(state.pair)return;hoveredPair=key;highlight();showPairInfo(p);};g.onpointerleave=()=>{hoveredPair=null;highlight();if(!state.pair)$('edge-info').classList.add('hidden');};};
  $('overview').querySelectorAll('[data-pair]').forEach(g=>bindPair(g,g.dataset.pair));$('overview').querySelectorAll('[data-label-pair]').forEach(g=>bindPair(g,g.dataset.labelPair));
- $('overview').querySelectorAll('[data-group]').forEach(g=>{g.onclick=()=>showGroup(g.dataset.group);g.onkeydown=e=>{if(e.key==='Enter')showGroup(g.dataset.group)}});
- $('minus').onclick=()=>zoomBy(.85);$('plus').onclick=()=>zoomBy(1.18);$('fit').onclick=()=>{camera={scale:1,x:0,y:0};applyCamera()};$('toggle-edges').onclick=showAllRelationships;installPan();highlight();renderGraphStatus();applyCamera();if(state.pair)showPairInfo(scene.links.find(p=>p.key===state.pair),true);
+ $('overview').querySelectorAll('[data-group]').forEach(g=>activate(g,()=>showGroup(g.dataset.group)));
+ $('toggle-edges').onclick=showAllRelationships;highlight();renderGraphStatus();if(state.pair)showPairInfo(scene.links.find(p=>p.key===state.pair),true);
 }
 
 function showGroup(k){const g=scene.groups.find(g=>g.key===k);modal(g.name+' · 全部成员 '+g.list.length,`<p>按 ${scene.field}=${k} 分组。可查看任意成员自身的关系。</p>${g.list.map(n=>`<div class="modal-row"><button class="small-btn" data-member="${n.id}">${esc(n.name)}</button><span>直连 ${degree(n.id)} <button class="small-btn" data-member-pivot="${n.id}">以此为中心 →</button></span></div>`).join('')}`);$('audit-content').querySelectorAll('[data-member]').forEach(b=>b.onclick=()=>{closeModal();spotlight(b.dataset.member)});$('audit-content').querySelectorAll('[data-member-pivot]').forEach(b=>b.onclick=()=>{closeModal();pivot(b.dataset.memberPivot)});}
-function renderGraphStatus(){$('status').innerHTML=`范围 ${scene.eligible.length} · 展开 ${scene.nodes.length} · 未展开 ${scene.eligible.length-scene.nodes.length} · 线 ${scene.renderLinks.length}/${scene.links.length}<span id="visibility"></span><span class="spacer"></span><button id="status-audit">显示情况</button>`;$('status-audit').onclick=audit;updateVisibility();}
-function updateVisibility(){if(state.mode!=='overview')return;requestAnimationFrame(()=>{const r=$('overview').getBoundingClientRect();let out=0,cut=0;$('overview').querySelectorAll('[data-node]').forEach(n=>{const b=n.getBoundingClientRect();if(b.right<r.left||b.left>r.right||b.bottom<r.top||b.top>r.bottom)out++;else if(b.left<r.left||b.right>r.right||b.top<r.top||b.bottom>r.bottom)cut++;});if($('visibility'))$('visibility').textContent=`· 视口外 ${out} · 裁切 ${cut}`;});}
-function audit(){if(state.mode==='neighbors'){const all=neighbors(state.focus),f=filtered();modal('直连列表 · '+index.get(state.focus).name,`<p>不同直连 ${all.length}，语义关系 ${ADJ.get(state.focus).length}，已载入 ${all.length}/${all.length}。</p><p>筛选匹配 ${f.length}，排除 ${all.length-f.length}。滚动外的行不代表数据丢失；搜索覆盖全部邻居。</p><p>每个“以此为中心”按钮都会重新读取目标节点的邻接表，并加入导航历史。← 可返回上一个中心和滚动位置。</p>`);}else modal('多中心总览 · 显示口径',`<p>全图 ${N.length} 实体 / ${E.length} 关系。当前范围 ${scene.eligible.length}；已展开 ${scene.nodes.length}，其余 ${scene.eligible.length-scene.nodes.length} 可从分组成员或全图搜索访问。</p><p>${scene.renderLinks.length} / ${scene.links.length} 条几何线代表 ${scene.renderLinks.reduce((s,p)=>s+p.edges.length,0)} 条语义关系。正反向、多谓词均保留，点击边逐条查看。</p><p>各节点的 +N 表示其<strong>全图直连</strong>中未在画面展开的数量，不同节点可能共享邻居，因此这些数不能相加。点击 +N 进入该节点全范围直连，明确重置当前筛选。</p><p>圆面积按真实全图 degree 对数缩放，线宽按独立演示来源数缩放。所有节点的标签都绘制；平移缩放导致的视口外和裁切在底部另列。</p>`);}
-function applyCamera(){$('zoom-layer')?.setAttribute('transform',`translate(${camera.x},${camera.y}) translate(${scene.width/2},${scene.height/2}) scale(${camera.scale}) translate(${-scene.width/2},${-scene.height/2})`);updateVisibility();}
-function zoomBy(f){camera.scale=Math.max(.6,Math.min(2.5,camera.scale*f));applyCamera();}
-function installPan(){const svg=$('overview').querySelector('svg');let drag;svg.onpointerdown=e=>{if(e.target.closest('[data-node],[data-pair],[data-label-pair],[data-group]'))return;drag={x:e.clientX,y:e.clientY,cx:camera.x,cy:camera.y};svg.setPointerCapture(e.pointerId);};svg.onpointermove=e=>{if(!drag)return;const r=svg.getBoundingClientRect(),unit=Math.max(scene.width/r.width,scene.height/r.height);camera.x=drag.cx+(e.clientX-drag.x)*unit;camera.y=drag.cy+(e.clientY-drag.y)*unit;applyCamera();};svg.addEventListener('click',e=>{if(!e.target.closest('[data-node],[data-pair],[data-label-pair],[data-group]')){state.pair=null;state.selected=null;hoveredPair=null;renderGraph(true);renderSide();renderTop();}});svg.onpointerup=()=>drag=null;svg.onpointercancel=()=>drag=null;svg.addEventListener('wheel',e=>{e.preventDefault();zoomBy(e.deltaY>0?.94:1.06)},{passive:false});}
+function renderGraphStatus(){
+ const groupCount=scene.groups.filter(g=>g.inView).length;
+ $('status').innerHTML=`范围 ${scene.eligible.length} 个实体 · 按比例展开 ${scene.expanded} · 聚合 ${scene.eligible.length-scene.expanded} <span>视口内 ${groupCount}/${scene.groups.length} 组 · ${scene.nodes.length} 个实体</span><span class="spacer"></span><button id="status-audit">显示情况</button>`;
+ $('status-audit').onclick=audit;
+}
+function audit(){if(state.mode==='neighbors'){const all=neighbors(state.focus),f=filtered();modal('直连列表 · '+index.get(state.focus).name,`<p>不同直连 ${all.length}，语义关系 ${ADJ.get(state.focus).length}，已载入 ${all.length}/${all.length}。</p><p>筛选匹配 ${f.length}，排除 ${all.length-f.length}。滚动外的行不代表数据丢失；搜索覆盖全部邻居。</p><p>每个“以此为中心”按钮都会重新读取目标节点的邻接表，并加入导航历史。← 可返回上一个中心和滚动位置。</p>`);}else modal('多中心总览 · 显示口径',`<p>全图 ${N.length} 实体 / ${E.length} 条关系。范围内有 ${scene.eligible.length} 个实体，其中 ${scene.expanded} 个达到当前比例的展开条件，${scene.eligible.length-scene.expanded} 个仍聚合。展开的实体中有 ${scene.nodes.length} 个与视口相交。分组目录覆盖全部 ${scene.groups.length} 组。</p><p>${scene.renderLinks.length} / ${scene.links.length} 条几何线代表 ${scene.renderLinks.reduce((s,p)=>s+p.edges.length,0)} 条语义关系。正反向、多谓词均保留，点击边逐条查看。</p><p>各节点的 +N 表示其<strong>全图直连</strong>中未在画面展开的数量，不同节点可能共享邻居，因此这些数不能相加。点击 +N 进入该节点全范围直连，明确重置当前筛选。</p><p>圆面积按真实全图 degree 对数缩放，线宽按独立演示来源数缩放。所有节点的标签都绘制；页面底部显示当前视口内的分组与实体数。</p>`);}
+function activate(el, action){
+ el.onclick=e=>{e.stopPropagation();action();};
+ el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();action();}};
+}
+function drawRegions(){
+ const framed=world.components.length>1;
+ const groupMap=new Map(scene.groups.map(g=>[g.key,g]));
+ const frames=framed?world.components.map(c=>{
+  const b=rectOnScreen(c);
+  if(b.x+b.w<0||b.y+b.h<0||b.x>scene.width||b.y>scene.height)return '';
+  const title='分量 '+String(c.id).padStart(2,'0');
+  const label=b.w>90 && camera.scale*76>13;
+  return `<g class="component" role="button" tabindex="0" data-component="${c.id}" aria-label="定位${title}"><title>${title} · ${c.children.length} 个分组</title><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="8"/>${label?`<text x="${b.x+7}" y="${b.y+Math.min(23,camera.scale*60)}">${title} · ${c.children.length} 组</text>`:''}</g>`;
+ }).join(''):'';
+ const plates=scene.groups.filter(g=>g.inView).map(g=>{
+  const showTitle=g.w>=100 && g.h>=48;
+  const detail=g.w>=234 && g.h>=64;
+  const title=g.name+' · '+g.list.length+' 个实体';
+  const fill=state.group==='none'?'transparent':g.color;
+  return `<g class="region" data-region="${g.key}"><rect data-zoom-group="${g.key}" role="button" tabindex="0" aria-label="定位${esc(title)}" x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" rx="${Math.min(16,g.h*.08)}" fill="${fill}" stroke="${state.group==='none'&&g.capacity?'none':'#b3c5ce'}"><title>${esc(title)} · 点击定位</title></rect>
+   ${showTitle?`<g class="region-title" data-group="${g.key}" role="button" tabindex="0" aria-label="${esc(title)}，查看成员"><title>打开全部 ${g.list.length} 个成员</title><text x="${g.x+11}" y="${g.y+23}">${esc(g.name)}</text><text class="region-count" x="${g.x+11}" y="${g.y+40}">${g.list.length} 个实体</text></g>`:''}
+   ${detail?`<g class="group-entry" data-group="${g.key}" role="button" tabindex="0" aria-label="查看${esc(g.name)}全部成员" transform="translate(${g.x+g.w-98},${g.y+10})"><rect width="86" height="24" rx="12"/><text x="43" y="16" text-anchor="middle">${g.capacity===g.list.length?'全部成员':'其余 '+(g.list.length-g.capacity)+' 个'} ›</text></g>`:''}</g>`;
+ }).join('');
+ // Summary lines terminate at the border of a detailed group, clear of its entities.
+ scene.bridgeCount=0;
+ const bridges=world.links.map(link=>{
+  const a=groupMap.get(link.a),b=groupMap.get(link.b);
+  if((a.capacity&&b.capacity)||(!a.inView&&!b.inView))return '';
+  const dx=b.x+b.w/2-a.x-a.w/2,dy=b.y+b.h/2-a.y-a.h/2;
+  const exit=g=>g.capacity?Math.min(g.w/(2*Math.abs(dx)),g.h/(2*Math.abs(dy))):0;
+  const ta=exit(a),tb=exit(b);
+  const ax=a.x+a.w/2+ta*dx,ay=a.y+a.h/2+ta*dy;
+  const bx=b.x+b.w/2-tb*dx,by=b.y+b.h/2-tb*dy;
+  if(Math.max(ax,bx)<0||Math.min(ax,bx)>scene.width||Math.max(ay,by)<0||Math.min(ay,by)>scene.height)return '';
+  scene.bridgeCount++;
+  return `<line class="group-bridge" x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}"><title>跨组 · ${esc(a.name)} / ${esc(b.name)} · ${link.count} 条跨组关系</title></line>`;
+ }).join('');
+ return frames+plates+bridges;
+}
+function groupIndex(){
+ modal('定位分组',`<p>${scene.groups.length} 组，${world.components.length} 个连通分量。分量由当前范围内的跨组关系确定。</p><input id="group-search" placeholder="搜索组名或分量编号" aria-label="搜索分组"><div id="group-matches"></div>`);
+ const show=()=>{
+  const q=$('group-search').value.trim().toLowerCase();
+  const matches=scene.groups.filter(g=>(g.name+' '+g.key+' 分量 '+String(g.component).padStart(2,'0')).toLowerCase().includes(q));
+  $('group-matches').innerHTML=matches.map(g=>`<div class="modal-row"><span>${esc(g.name)} · ${g.list.length} 个实体 <small>分量 ${String(g.component).padStart(2,'0')}</small></span><div><button class="small-btn" data-locate="${g.key}">定位</button> <button class="small-btn" data-members="${g.key}">成员</button></div></div>`).join('')||'<p>没有匹配的分组</p>';
+  $('group-matches').querySelectorAll('[data-locate]').forEach(b=>b.onclick=()=>{closeModal();focusGroup(b.dataset.locate);});
+  $('group-matches').querySelectorAll('[data-members]').forEach(b=>b.onclick=()=>showGroup(b.dataset.members));
+ };
+ show();$('group-search').oninput=show;$('group-search').focus();
+}
+function focusGroup(key){
+ const g=world.groupByKey.get(key);if(!g)return;
+ fitBox(g);renderGraph(true);renderSide();
+}
+function locateEntity(id){
+ const n=index.get(id),group=world.groupByKey.get(n[world.field]);
+ const site=group.sites.find(s=>s.n.id===id);
+ fitBox(group);
+ const v=viewport();
+ camera.scale=Math.max(camera.scale,site.reveal*1.05);
+ camera.x=v.width/2-(group.x+site.x)*camera.scale;
+ camera.y=v.height/2-(group.y+site.y)*camera.scale;
+ renderGraph(true);renderSide();
+}
+function queueCamera(){
+ if(frame)return;
+ frame=requestAnimationFrame(()=>{frame=0;if(state.mode==='overview'){renderGraph(true);if(state.selected)renderSide();}});
+}
+function zoomBy(f, anchor){
+ const {width,height}=viewport();
+ const x=anchor?.x??width/2,y=anchor?.y??height/2;
+ const fit=Math.min((width-32)/world.w,(height-32)/world.h);
+ const next=Math.max(Math.min(.1,fit/2),Math.min(40,camera.scale*f)),ratio=next/camera.scale;
+ camera={scale:next,x:x-(x-camera.x)*ratio,y:y-(y-camera.y)*ratio};queueCamera();
+}
+function initMap(){
+ $('overview').innerHTML=`<div class="map-stage" id="map-stage"><svg id="map-svg" tabindex="0" aria-label="关系画布，方向键平移，加减键缩放"></svg><div id="edge-info" class="edge-info hidden"></div></div>
+ <div class="map-tools"><span class="map-key"><i></i> 区块面积 ∝ 成员数 <span class="map-hint">· 拖动平移，滚轮缩放</span></span><div class="map-controls"><button id="minus" aria-label="缩小">−</button><output id="scale-label"></output><button id="plus" aria-label="放大">＋</button><button id="fit">适应全图</button></div></div>`;
+ const svg=$('map-svg');
+ let drag=null,ignoreClick=false;
+ svg.onpointerdown=e=>{
+  if(e.button!==0 || !e.isPrimary)return;
+  ignoreClick=false;drag={id:e.pointerId,x:e.clientX,y:e.clientY,cx:camera.x,cy:camera.y};
+ };
+ svg.onpointermove=e=>{
+  if(!drag||e.pointerId!==drag.id||!(e.buttons&1))return;
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  if(!ignoreClick && Math.hypot(dx,dy)<4)return;
+  if(!ignoreClick){svg.setPointerCapture(e.pointerId);svg.classList.add('dragging');}
+  ignoreClick=true;camera.x=drag.cx+dx/unit;camera.y=drag.cy+dy/unit;queueCamera();
+ };
+ const release=()=>{drag=null;svg.classList.remove('dragging');};
+ svg.onpointerup=release;svg.onpointercancel=release;svg.onlostpointercapture=release;
+ svg.addEventListener('click',e=>{
+  if(ignoreClick){e.preventDefault();e.stopImmediatePropagation();ignoreClick=false;return;}
+  if(!e.target.closest('[role=button]') && (state.pair||state.selected)){state.selected=null;state.pair=null;renderGraph(true);renderSide();renderTop();}
+ },true);
+ svg.addEventListener('wheel',e=>{
+  e.preventDefault();const r=svg.getBoundingClientRect();
+  const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?r.height:1);
+  zoomBy(Math.exp(-Math.max(-600,Math.min(600,delta))*.0018),{x:(e.clientX-r.left)/unit,y:(e.clientY-r.top)/unit});
+ },{passive:false});
+ svg.onkeydown=e=>{
+  const shifts={ArrowLeft:[80,0],ArrowRight:[-80,0],ArrowUp:[0,80],ArrowDown:[0,-80]};
+  if(shifts[e.key]){e.preventDefault();camera.x+=shifts[e.key][0];camera.y+=shifts[e.key][1];queueCamera();}
+  else if(['+','=','-'].includes(e.key)){e.preventDefault();zoomBy(e.key==='-'?.8:1.25);}
+  else if(e.key==='Home'){e.preventDefault();$('fit').click();}
+ };
+ $('minus').onclick=()=>zoomBy(.8);$('plus').onclick=()=>zoomBy(1.25);
+ $('fit').onclick=()=>{fitBox({x:0,y:0,w:world.w,h:world.h});renderGraph(true);renderSide();};
+}
 function hideSearch(){$('search-results').classList.add('hidden');}
 function searchGlobal(){if(!state.q){hideSearch();return;}const q=state.q.toLowerCase(),list=N.filter(n=>n.name.toLowerCase().includes(q)||n.id.includes(q));$('search-results').innerHTML=`<p>全图匹配 ${list.length}，先显示 ${Math.min(30,list.length)} 个。缩小关键词可定位其余对象。</p>${list.slice(0,30).map(n=>`<div class="modal-row"><button class="small-btn" data-hit="${n.id}">${esc(n.name)} · 直连 ${degree(n.id)}</button><button class="small-btn" data-hit-pivot="${n.id}">直连 →</button></div>`).join('')}`;$('search-results').classList.remove('hidden');$('search-results').querySelectorAll('[data-hit]').forEach(b=>b.onclick=()=>spotlight(b.dataset.hit));$('search-results').querySelectorAll('[data-hit-pivot]').forEach(b=>b.onclick=()=>pivot(b.dataset.hitPivot));}
 
 // Reuse the reference page shell; keep all data and state in this module.
-document.querySelector('.brand .muted').remove();document.querySelector('.top>small').textContent='多中心参考 v1.2';document.querySelector('.demo').innerHTML='<span id="dataset-note"></span><span>任意节点均支持详情、直连与连续换中心</span>';
+document.querySelector('.brand .muted').remove();document.querySelector('.top>small').textContent='图谱参考 v1.3';document.querySelector('.demo').innerHTML='<label>演示场景 <select id="scene-choice"><option value="business">业务网络 · 4 个域</option><option value="forest">分组森林 · 216 个域</option></select></label><span id="dataset-note"></span>';
+$('scene-choice').value=forest?'forest':'business';
+$('scene-choice').onchange=e=>{const url=new URL(location.href);url.search='';if(e.target.value==='forest')url.searchParams.set('scene','forest');location.href=url.href;};
 document.querySelector('.toolbar').innerHTML=`<div class="search-box"><input id="search" placeholder="搜索全图任意实体…" aria-label="搜索实体" autocomplete="off"><div id="search-results" class="search-results hidden"></div></div><select id="kind" aria-label="实体类型"><option value="all">全部类型</option>${Object.entries(TYPES).map(([k,t])=>`<option value="${k}">${t.label}</option>`).join('')}</select><select id="domain" aria-label="业务域"><option value="all">全部业务域</option>${Object.entries(DOMAINS).map(([k,t])=>`<option value="${k}">${t.label}</option>`).join('')}</select><button id="clear">清除筛选</button><span class="spacer"></span><select id="grouping" aria-label="总览分组"><option value="domain">按业务域分组</option><option value="type">按实体类型分组</option><option value="none">关闭分组底板</option></select><button id="group-help">分组依据</button><button id="audit">显示情况</button>`;
 const trail=document.createElement('div');trail.className='trail';trail.innerHTML='<button id="back" disabled aria-label="返回上一视图">←</button><button id="forward" disabled aria-label="前进">→</button><span id="breadcrumbs"></span><span class="spacer"></span><button id="global">返回全景</button>';document.querySelector('.toolbar').after(trail);
 document.querySelector('.focus-head>div:first-child').id='focus-head-content';document.querySelector('.audit-box h2').id='modal-title';
-$('mode-overview').onclick=()=>{if(state.mode==='neighbors')explore(state.focus)};$('mode-neighbors').onclick=()=>{const id=state.mode==='neighbors'?state.focus:state.selected;if(id&&state.mode!=='neighbors')pivot(id)};$('back').onclick=()=>travel(hi-1);$('forward').onclick=()=>travel(hi+1);$('global').onclick=global;$('cards').onclick=()=>{state.view='cards';renderNeighbors()};$('table').onclick=()=>{state.view='table';renderNeighbors()};$('search').oninput=()=>{state.q=$('search').value;state.mode==='neighbors'?renderNeighbors():searchGlobal()};$('kind').onchange=()=>{state.kind=$('kind').value;render()};$('domain').onchange=()=>{state.domain=$('domain').value;render()};$('grouping').onchange=()=>{state.group=$('grouping').value;render()};$('clear').onclick=()=>{state.q='';state.kind='all';state.domain='all';state.direction='all';hideSearch();render()};$('group-help').onclick=groupHelp;$('audit').onclick=audit;$('close-audit').onclick=closeModal;$('audit-overlay').onclick=e=>{if(e.target===$('audit-overlay'))closeModal()};$('scroll').onscroll=updateViewport;document.addEventListener('click',e=>{if(!e.target.closest('.search-box'))hideSearch()});document.onkeydown=e=>{if(e.key==='Escape'){closeModal();hideSearch();$('side').classList.remove('open')}};window.addEventListener('resize',()=>{updateVisibility();updateViewport()});
-const query=new URLSearchParams(location.search);if(query.get('mode')==='neighbors'){const id=index.has(query.get('focus'))?query.get('focus'):'inventory';state={...state,mode:'neighbors',focus:id,selected:id,view:query.get('view')==='table'?'table':'cards'};}history=[snap()];render();
+$('mode-overview').onclick=()=>{if(state.mode==='neighbors')explore(state.focus)};$('mode-neighbors').onclick=()=>{const id=state.mode==='neighbors'?state.focus:state.selected;if(id&&state.mode!=='neighbors')pivot(id)};$('back').onclick=()=>travel(hi-1);$('forward').onclick=()=>travel(hi+1);$('global').onclick=global;$('cards').onclick=()=>{state.view='cards';renderNeighbors()};$('table').onclick=()=>{state.view='table';renderNeighbors()};$('search').oninput=()=>{state.q=$('search').value;state.mode==='neighbors'?renderNeighbors():searchGlobal()};$('kind').onchange=()=>{state.kind=$('kind').value;render()};$('domain').onchange=()=>{state.domain=$('domain').value;render()};$('grouping').onchange=()=>{state.group=$('grouping').value;render()};$('clear').onclick=()=>{state.q='';state.kind='all';state.domain='all';state.direction='all';hideSearch();render()};$('group-help').onclick=groupHelp;$('audit').onclick=audit;$('close-audit').onclick=closeModal;$('audit-overlay').onclick=e=>{if(e.target===$('audit-overlay'))closeModal()};$('scroll').onscroll=updateViewport;document.addEventListener('click',e=>{if(!e.target.closest('.search-box'))hideSearch()});document.onkeydown=e=>{if(e.key==='Escape'){closeModal();hideSearch();$('side').classList.remove('open')}};window.addEventListener('resize',()=>{if(state.mode==='overview')queueCamera();else updateViewport();});
+if(query.get('mode')==='neighbors'){const id=index.has(query.get('focus'))?query.get('focus'):N[0].id;state={...state,mode:'neighbors',focus:id,selected:id,view:query.get('view')==='table'?'table':'cards'};}history=[snap()];render();
 window.graphReference={nodes:N,edges:E,neighbors,degree,radius,pivot,explore,select,spotlight,travel,global,render,filtered,state:()=>snap(),scene:()=>scene,history:()=>({index:hi,entries:history}),metrics:()=>({entities:N.length,relations:E.length,hubs:[...N].sort((a,b)=>degree(b.id)-degree(a.id)).slice(0,4).map(n=>({id:n.id,degree:degree(n.id),radius:radius(n.id)}))})};
 })();
 
